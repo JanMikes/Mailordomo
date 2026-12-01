@@ -68,6 +68,7 @@
   .profiles .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pf, var(--ink-3)); }
   .profiles .n { font: 500 11px var(--mono); color: var(--ink-3); }
   .profiles button.on .n { color: var(--navy); }
+  .profiles .n .sep { margin: 0 3px; opacity: .5; }
   /* A profile's tag on mails, inbox messages and follow-ups when all profiles are shown. */
   .tag.prof { color: var(--pf); background: var(--pf-soft); border-color: transparent; }
   header.top > * { flex: none; }
@@ -515,13 +516,16 @@ function setProfile(id, { reload = true } = {}) {
   return refresh(true);
 }
 
-/** What needs you in a profile (or in all): drafts, failed mail, messages needing a reply, follow-ups due or answered. */
+/** What needs you in a profile (or in all): mail (drafts, failed, messages needing a reply) and follow-ups due or answered. */
 function needsYou(c) {
-  if (!c) return { n: 0, title: '' };
-  const parts = [[c.counts?.draft, 'draft', 'drafts'], [c.counts?.failed, 'failed', 'failed'], [c.inbox?.needsReply, 'needs a reply', 'need a reply'], [c.followUps?.attention, 'follow-up due or answered', 'follow-ups due or answered']];
-  const n = parts.reduce((sum, [v]) => sum + (v ?? 0), 0);
-  return { n, title: parts.filter(([v]) => v).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`).join(' · ') || 'Nothing waiting' };
+  if (!c) return { mail: 0, fu: 0, title: '' };
+  const mailParts = [[c.counts?.draft, 'draft', 'drafts'], [c.counts?.failed, 'failed', 'failed'], [c.inbox?.needsReply, 'needs a reply', 'need a reply']];
+  const fuPart = [c.followUps?.attention, 'follow-up due or answered', 'follow-ups due or answered'];
+  const mail = mailParts.reduce((sum, [v]) => sum + (v ?? 0), 0);
+  return { mail, fu: fuPart[0] ?? 0, title: [...mailParts, fuPart].filter(([v]) => v).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`).join(' · ') || 'Nothing waiting' };
 }
+// "12" for mail only, "12 / 3" once follow-ups are waiting too (mail first, follow-ups after the slash).
+const needsYouCount = (c) => !c.mail && !c.fu ? '' : ` <span class="n">${c.mail}${c.fu ? `<span class="sep">/</span>${c.fu}` : ''}</span>`;
 
 /** The switcher in the header: All + each profile, with its count. Hidden with a single profile. */
 function renderProfiles() {
@@ -529,7 +533,7 @@ function renderProfiles() {
   el.hidden = !multiProfile();
   if (el.hidden) return;
   const all = needsYou(state.status);
-  const pill = (id, label, c, style = '') => `<button class="${state.profile === id ? 'on' : ''}" data-profile="${esc(id)}" title="${esc(c.title)}" ${style ? `style="${style}"` : ''}>${id ? '<span class="dot"></span>' : ''}${esc(label)}${c.n ? ` <span class="n">${c.n}</span>` : ''}</button>`;
+  const pill = (id, label, c, style = '') => `<button class="${state.profile === id ? 'on' : ''}" data-profile="${esc(id)}" title="${esc(c.title)}" ${style ? `style="${style}"` : ''}>${id ? '<span class="dot"></span>' : ''}${esc(label)}${needsYouCount(c)}</button>`;
   const before = el._html;
   setHtml(el, pill('', 'All', all) + profiles().map((p) => pill(p.id, p.label, needsYou(state.status?.profiles?.[p.id]), profileStyle(p.id))).join(''));
   // Many profiles in a narrow window: the switcher scrolls; keep the selected one in view.
