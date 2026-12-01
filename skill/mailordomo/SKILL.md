@@ -47,6 +47,14 @@ Do that only when the user says so.
   greeting plus the first name, typically). The signature (name, title, logo, website) is appended
   automatically; don't type it.
 - Write in the recipient's language (or the profile's default language), in the tone the user asked for.
+- **Humanize the body before it goes in.** Before `draft`, `reply` or an `update` that changes the body
+  (batch bodies too), read the body through the `humanizer` skill and put only its final text in the
+  mail. If that skill isn't installed, check the body for the same AI patterns yourself. Edit in the
+  mail's own language, never translate, and keep that language's punctuation (e.g. „…“ quotes, an
+  en dash in ranges). Cut and reword only: add no facts or details, and keep every fact, name, number,
+  date and promise, the greeting and the closing line. The profile's `context.md` wins on tone,
+  sign-off and language; a sample mail in it is the voice to match. The `context` note isn't sent:
+  leave it as it is.
 - Only queued/sent mails are locked; drafts and failed mails can be edited. Editing a failed mail moves
   it back to draft (needs re-approval).
 - **Always add `context`** to every draft (see below).
