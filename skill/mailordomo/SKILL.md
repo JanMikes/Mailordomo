@@ -571,7 +571,9 @@ what, when), and the review link printed by the CLI. Do not claim anything was s
 - `mailordomo check [--mailbox <id>]` verifies SMTP/IMAP credentials without sending anything.
 - `⚠ <mailbox>: …` on stderr: that mailbox couldn't be read; the output covers the others.
 - `Cannot approve …: mailbox X is not set up`: its password is missing (the user runs
-  `mailordomo secret set X`; never ask for the password in the chat).
+  `mailordomo secret set X`; never ask for the password in the chat). For a Google mailbox signed in
+  with OAuth (`not signed in`, or `… run "mailordomo auth google X"` after Google dropped the sign-in),
+  the user runs `mailordomo auth google X` in a terminal; don't run it yourself.
 - `which profile?`: several profiles and none in effect: pass `--profile <id>` (ask the user if unclear).
 - `… is not one of profile P's sending mailboxes` (409): pick a mailbox from `mailordomo context`, or the
   mail belongs to another profile.

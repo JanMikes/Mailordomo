@@ -33,6 +33,10 @@ profile's repos. Without one, reads show every profile (each line says which) an
                                        none: back to the automatic routing
   mailordomo secret set <mailbox>      store a mailbox password in the macOS Keychain: security
                                        asks for it (never on the command line). No server needed
+  mailordomo auth google <mailbox>     sign a mailbox with "auth": "google" in to Google in the
+                                       browser (OAuth2, for accounts without app passwords) and
+                                       keep the sign-in in the Keychain. The owner runs this, never
+                                       Claude. No server needed; see docs/oauth-google.md
 
   mailordomo draft --to <addr>[,<addr>] --subject <text> --body - [options] <<'EOF'
   ...plain text body...
@@ -876,7 +880,7 @@ async function main() {
   const [command, ...args] = positionals;
   if (!command || opts.help || command === 'help') return console.log(HELP);
   // Dates print in the owner's locale (config.json owner.locale). A server that's down is reported by the command itself.
-  if (command !== 'secret') locale = (await getProfiles().catch(() => undefined))?.owner.locale;
+  if (command !== 'secret' && command !== 'auth') locale = (await getProfiles().catch(() => undefined))?.owner.locale;
 
   switch (command) {
     case 'draft':
@@ -1348,6 +1352,18 @@ async function main() {
       if (r.error) throw new CliError(`Could not run security: ${r.error.message}`);
       if (r.status !== 0) throw new CliError(`security failed (exit ${r.status}); nothing was stored`);
       console.log(`Saved. Restart the Mailordomo agent (see README) so it picks up the password.`);
+      return;
+    }
+
+    case 'auth': {
+      const [provider, mailbox] = args;
+      if (provider !== 'google' || !mailbox) throw new CliError('Usage: mailordomo auth google <mailbox>   (a mailbox with "auth": "google" in config.json)');
+      const { signInGoogle } = await import('../src/oauthlogin.ts');
+      try {
+        console.log(await signInGoogle(mailbox));
+      } catch (err) {
+        throw new CliError(`Sign-in failed: ${(err as Error).message}`);
+      }
       return;
     }
 

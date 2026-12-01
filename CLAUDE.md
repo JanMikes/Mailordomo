@@ -13,11 +13,12 @@ a design decision worth remembering. Planned features are in `docs/roadmap.md`.
 
 1. **Nothing is sent without the owner's click in the UI.** The CLI and the skill must never
    approve. Don't add an approve command to `bin/mailordomo.ts`, and don't make drafts auto-approve.
-2. **Credentials never enter git.** They live only in the macOS Keychain (service `mailordomo`,
-   account = mailbox id) or `<home>/.env` (chmod 600), or the shell environment. Never print them, put
+2. **Credentials never enter git.** Passwords, Google refresh tokens and the Google OAuth client secret
+   live only in the macOS Keychain (service `mailordomo`, account = mailbox id, or `google-oauth-client`)
+   or `<home>/.env` (chmod 600), or the shell environment. Never print them, put
    them in a log or error message, commit them, or copy them into docs or examples. Never put them into
    `process.env` (child processes such as triage would inherit them). `.githooks/pre-commit` blocks
-   `.env` files, data, the passwords (from `<home>/.env` and the Keychain) and the owner's private
+   `.env` files, data, these secrets (from `<home>/.env` and the Keychain) and the owner's private
    strings (`<home>/denylist.txt`); keep it working (`git config core.hooksPath .githooks`).
 3. **Nothing private in the repository.** Config, signatures, profile contexts, mail, caches and the
    audit log live in the home folder (`MAILORDOMO_HOME`, default
@@ -42,6 +43,8 @@ src/config.ts     the server's config instance, mailbox helpers, ownAddresses()
 src/profiles.ts   profileOf (routing), routing.json overrides, sendFrom guard, reply mailbox, signature chain, context.md
 src/scope.ts      which profile a message is in for scoped reads (first-mailbox copy, own outgoing mail)
 src/cliprofile.ts the CLI's profile resolution (--profile, env, alias, cwd) and `secret set` argv
+src/oauth.ts      Google OAuth2: access tokens from the refresh token (cached, refreshed), PKCE/consent URL helpers
+src/oauthlogin.ts `mailordomo auth google <mailbox>`: browser sign-in, IMAP check as the address, Keychain
 src/store.ts      Mail type, one JSON file per mail in <data>/mails/, audit.jsonl, validation
 src/compose.ts    plain text → HTML + signature, MIME building (nodemailer MailComposer)
 src/transport.ts  SMTP send + error classification, IMAP client, connection check
@@ -61,7 +64,8 @@ src/events.ts     change emitter → SSE `/api/events` (UI live updates)
 src/notify.ts     macOS notifications (the notifier app, else osascript)
 src/server.ts     Hono HTTP API + serves the UI
 public/index.html the whole UI (vanilla JS, no build), plus favicons
-bin/mailordomo.ts CLI used by Claude Code (talks to the HTTP API only; `secret set` reads only config.json)
+bin/mailordomo.ts CLI used by Claude Code (talks to the HTTP API only; `secret set` reads only config.json,
+                  `auth google` loads the home itself; both are for the owner, never for Claude)
 skill/mailordomo/SKILL.md   generic skill template ({{TRIGGERS}}), rendered by install into ~/.claude/skills/mailordomo/
 examples/home/    a complete sample home for a made-up person (config.json, signature, profile contexts, skill/local.md)
 assets/icons/     icon sources (icon.svg: the mark; app-icon.svg: macOS icon); scripts/build-icons.sh renders them

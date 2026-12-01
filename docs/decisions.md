@@ -641,3 +641,36 @@ repository holds nothing private.
   mailbox's default profile and named in `/api/status` `warnings`, but approve and the queue check the
   stored profile, so it stays unsendable until it's moved. A held mail no longer blocks its mailbox: it's
   held (and the mailbox paused) once, and skipped after the owner resumes, while the problem lasts.
+
+## 2026-12-01 — OAuth2 sign-in for Google mailboxes
+
+Some Google Workspace accounts can't create app passwords (admin policy, security keys only, Advanced
+Protection). Such a mailbox now takes `"auth": "google"`: XOAUTH2 for IMAP and SMTP with an access token
+from a stored refresh token.
+
+- **The owner's own OAuth client.** A public, self-hosted tool can't ship a client secret, and Google
+  wouldn't verify the `https://mail.google.com/` scope for it anyway. Each owner creates a Desktop client
+  in their own Google Cloud project (any Google account; no admin rights in the mailbox's Workspace).
+  Published "In production" but unverified, so sign-ins don't expire after 7 days as they do in Testing;
+  the unverified-app warning is the cost. `oauth.google.clientId` sits in config.json; the client secret
+  is treated like a password (Keychain `google-oauth-client` or `.env`) though Google doesn't consider it
+  confidential for desktop apps.
+- **The refresh token takes the password's slot** (Keychain account = mailbox id, or
+  `MAILBOX_<ID>_REFRESH_TOKEN`), so the pre-commit hook's per-mailbox Keychain check covers it for free.
+  The hook also checks `google-oauth-client` and anything shaped like a Google token.
+- **Sign-in: loopback redirect + PKCE** (`mailordomo auth google <id>`, no server needed), with
+  `login_hint`. `login_hint` doesn't stop a click on another account, so before storing, the CLI logs
+  in to IMAP as the mailbox address with the new token; on a refusal it revokes the token and stores
+  nothing. The token reaches `security` on stdin (twice, as it asks when there's no terminal), never argv.
+- **Token problems are sorted before SMTP.** `sendRaw` gets the token itself, before nodemailer sees
+  anything: Google unreachable / 5xx → transient (retried like a connection error); `invalid_grant` or a
+  rejected client → fatal with code EAUTH, so the queue keeps the mail queued and pauses that mailbox,
+  as for a refused password. A token SMTP refuses is dropped from the cache. An OAuth mailbox gets a new
+  nodemailer transport per use (the token lives an hour), a password mailbox keeps its cached one.
+- **IMAP gets a token per login** (`imapClient` became async); a login Gmail refuses is retried once
+  with a fresh token, then reported like a refused password.
+- **Re-sign-in needs no restart.** Each refresh re-reads the refresh token (Keychain / .env), so after
+  Google drops a sign-in, `auth google` plus "Resume" in the UI is enough. A mailbox that was "not set
+  up" at startup still needs a restart, like a new password.
+- **Errors carry only Google's `error` code** (validated as `[a-z_]`), never a response body, token,
+  code or secret.

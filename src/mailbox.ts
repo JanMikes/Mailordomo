@@ -9,6 +9,7 @@ import type { FetchMessageObject, ImapFlow, MessageAddressObject, MessageStructu
 import { config, ownAddresses, primaryMailbox, readableMailboxes, type MailboxConfig } from './config.ts';
 import { mailIndex, type FolderIndex, type IndexEntry, type Located as IndexLocated } from './mailindex.ts';
 import { fingerprintOf, messageCache, type CacheEntry } from './msgcache.ts';
+import { OAuthError } from './oauth.ts';
 import { findSentFolder, imapClient } from './transport.ts';
 
 export class MailboxError extends Error {}
@@ -121,9 +122,21 @@ function loginSlot(host: string): Promise<void> {
 }
 
 async function login(mailbox: MailboxConfig): Promise<ImapFlow> {
+  let refusedToken = false;
   for (let attempt = 1; ; attempt++) {
     await loginSlot(mailbox.imap.host);
-    const client = imapClient(mailbox);
+    let client;
+    try {
+      // An OAuth mailbox needs a token first; after a refused login, a fresh one (tried once).
+      client = await imapClient(mailbox, { fresh: refusedToken });
+    } catch (err) {
+      if (err instanceof OAuthError && err.kind === 'transient' && CONNECT_RETRY_MS[attempt - 1] !== undefined && !shuttingDown) {
+        console.warn(`IMAP ${mailbox.id}: ${err.message}, trying again`);
+        await sleep(CONNECT_RETRY_MS[attempt - 1]);
+        continue;
+      }
+      throw new ConnectError(`Could not connect to IMAP ${mailbox.imap.host} (mailbox ${mailbox.id}): ${(err as Error).message}`);
+    }
     try {
       await client.connect();
       client.on('close', () => {
@@ -137,7 +150,12 @@ async function login(mailbox: MailboxConfig): Promise<ImapFlow> {
       client.close();
       const reason = (err as Error).message || (err as { code?: string }).code || 'connection failed';
       const wait = CONNECT_RETRY_MS[attempt - 1];
-      if (wait === undefined || shuttingDown || (err as { authenticationFailed?: boolean }).authenticationFailed) {
+      const refused = (err as { authenticationFailed?: boolean }).authenticationFailed;
+      if (refused && mailbox.oauth && !refusedToken) {
+        refusedToken = true;
+        continue;
+      }
+      if (wait === undefined || shuttingDown || refused) {
         throw new ConnectError(`Could not connect to IMAP ${mailbox.imap.host} (mailbox ${mailbox.id}): ${reason}${attempt > 1 ? ` (tried ${attempt} times)` : ''}`);
       }
       const ms = Math.round(wait * (1 + Math.random() * 0.3));

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
+import { GOOGLE_CLIENT_SECRET_ACCOUNT, type OAuthSettings } from './oauth.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -36,6 +37,10 @@ export interface MailboxConfig {
   /** The first mailbox: its refs have no prefix, and it's the legacy fallback for mails without a mailbox. Nothing profile-related. */
   primary: boolean;
   from: { name: string; address: string };
+  /** `password` (an app password) or `google` (OAuth2 sign-in, XOAUTH2 for IMAP and SMTP). */
+  auth: 'password' | 'google';
+  /** For `auth: "google"`: the client and the refresh token ('' pass then). */
+  oauth?: OAuthSettings;
   smtp: { host: string; port: number; user: string; pass: string };
   imap: {
     host: string;
@@ -137,10 +142,10 @@ const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const MAILBOX_KEYS = [
   'address', 'name', 'fromAddress', 'label', 'provider', 'smtpHost', 'smtpPort', 'smtpUser', 'imapHost', 'imapPort',
   'sentFolder', 'archiveFolder', 'appendSent', 'inbox', 'pollSeconds', 'cache', 'send', 'replyFrom', 'delayMin', 'delayMax',
-  'signature', 'profile',
+  'signature', 'profile', 'auth',
 ];
 const PROFILE_KEYS = ['label', 'description', 'mailboxes', 'sendFrom', 'repos', 'signature', 'signatures', 'match', 'triage', 'cache', 'aliases'];
-const TOP_KEYS = ['owner', 'settings', 'signatures', 'mailboxes', 'profiles', 'cliAliases', 'skill', 'install'];
+const TOP_KEYS = ['owner', 'settings', 'signatures', 'mailboxes', 'profiles', 'cliAliases', 'skill', 'install', 'oauth'];
 const LEGACY_KEYS = ['launchdLabels', 'skills', 'cliLinks', 'dataDirs'];
 /** A launchd label, skill folder or command name: one path segment, never "." or "..". */
 const BARE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -262,6 +267,8 @@ export function keychainSecret(mailboxId: string): string | undefined {
 }
 
 const envPrefix = (id: string) => `MAILBOX_${id.toUpperCase().replaceAll('-', '_')}_`;
+/** The .env / environment name of the Google OAuth client secret (else the Keychain). */
+export const GOOGLE_CLIENT_SECRET_ENV = 'GOOGLE_OAUTH_CLIENT_SECRET';
 
 export interface LoadOptions {
   home?: string;
@@ -405,8 +412,8 @@ export function loadConfig(opts: LoadOptions = {}) {
     } catch (err) {
       throw new ConfigError(`${dotenvFile} could not be read: ${(err as Error).message}`);
     }
-    const other = Object.keys(dotenv).filter((k) => !/^MAILBOX_[A-Z0-9_]+_(PASSWORD|SMTP_PASS)$/.test(k));
-    if (other.length) console.warn(`${dotenvFile}: ignoring ${other.join(', ')} (it holds only MAILBOX_<ID>_PASSWORD / _SMTP_PASS; settings go to config.json)`);
+    const other = Object.keys(dotenv).filter((k) => !/^MAILBOX_[A-Z0-9_]+_(PASSWORD|SMTP_PASS|REFRESH_TOKEN)$/.test(k) && k !== GOOGLE_CLIENT_SECRET_ENV);
+    if (other.length) console.warn(`${dotenvFile}: ignoring ${other.join(', ')} (it holds only MAILBOX_<ID>_PASSWORD / _SMTP_PASS / _REFRESH_TOKEN and ${GOOGLE_CLIENT_SECRET_ENV}; settings go to config.json)`);
   }
   const keychainOn = setting('MAILORDOMO_KEYCHAIN') !== '0';
   const keychain = opts.keychain ?? keychainSecret;
@@ -414,6 +421,21 @@ export function loadConfig(opts: LoadOptions = {}) {
     const get = (k: string) => env[envPrefix(id) + k] || dotenv[envPrefix(id) + k] || undefined;
     return get('SMTP_PASS') ?? get('PASSWORD') ?? (keychainOn ? keychain(id) : undefined) ?? '';
   };
+  /** A Google mailbox's refresh token: env / .env MAILBOX_<ID>_REFRESH_TOKEN, else the Keychain (account = mailbox id). */
+  const refreshToken = (id: string): string | undefined =>
+    env[envPrefix(id) + 'REFRESH_TOKEN'] || dotenv[envPrefix(id) + 'REFRESH_TOKEN'] || (keychainOn ? keychain(id) : undefined) || undefined;
+
+  // ---- OAuth clients (config `oauth`): the client id here, its secret in .env or the Keychain ----
+  const oauthRaw = raw.oauth === undefined ? {} : object(raw.oauth, 'oauth');
+  onlyKeys(oauthRaw, ['google'], 'oauth');
+  const googleRaw = oauthRaw.google === undefined ? undefined : object(oauthRaw.google, 'oauth.google');
+  if (googleRaw) onlyKeys(googleRaw, ['clientId'], 'oauth.google');
+  const googleClientId = googleRaw ? (optString(googleRaw.clientId, 'oauth.google.clientId') ?? fail('oauth.google.clientId', 'is required')) : undefined;
+  if (googleClientId !== undefined && !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(googleClientId)) {
+    fail('oauth.google.clientId', 'must be the client id of a Google OAuth client ("….apps.googleusercontent.com")');
+  }
+  let googleSecret: string | undefined;
+  const googleClientSecret = (): string => (googleSecret ??= env[GOOGLE_CLIENT_SECRET_ENV] || dotenv[GOOGLE_CLIENT_SECRET_ENV] || (keychainOn ? keychain(GOOGLE_CLIENT_SECRET_ACCOUNT) : undefined) || '');
 
   // ---- mailboxes ----
   const globalDelay = { min: int('QUEUE_DELAY_MIN', 5), max: 0 };
@@ -445,11 +467,28 @@ export function loadConfig(opts: LoadOptions = {}) {
     const delayMax = optInt(m.delayMax, `${where}.delayMax`) ?? Math.max(delayMin, globalDelay.max);
     if (delayMax < delayMin) fail(where, `delayMax (${delayMax}) must be ≥ delayMin (${delayMin})`);
     const smtpUser = optString(m.smtpUser, `${where}.smtpUser`) ?? address;
-    const pass = secret(id);
+    const auth = optString(m.auth, `${where}.auth`) ?? 'password';
+    if (auth !== 'password' && auth !== 'google') fail(`${where}.auth`, `must be "password" or "google", got "${auth}"`);
+    let oauth: OAuthSettings | undefined;
+    let pass = '';
+    let problem: string | undefined;
+    if (auth === 'google') {
+      if (!googleClientId) fail(`${where}.auth`, 'is "google", but config.json has no oauth.google.clientId (see docs/oauth-google.md)');
+      const clientSecret = googleClientSecret();
+      const token = refreshToken(id) ?? '';
+      oauth = { provider: 'google', clientId: googleClientId!, clientSecret, refreshToken: token, reread: () => refreshToken(id) };
+      if (!clientSecret) problem = `not set up: no Google OAuth client secret (${GOOGLE_CLIENT_SECRET_ENV} in ${dotenvFile}, or the Keychain account "${GOOGLE_CLIENT_SECRET_ACCOUNT}", see docs/oauth-google.md)`;
+      else if (!token) problem = `not set up: not signed in (mailordomo auth google ${id})`;
+    } else {
+      pass = secret(id);
+      if (!pass) problem = `not set up: no password (${envPrefix(id)}PASSWORD in ${dotenvFile}, or the Keychain: mailordomo secret set ${id})`;
+    }
     return {
       id,
       label: optString(m.label, `${where}.label`) ?? id,
       primary: i === 0,
+      auth: auth as MailboxConfig['auth'],
+      ...(oauth ? { oauth } : {}),
       from: { name: optString(m.name, `${where}.name`) ?? owner.name, address: email(m.fromAddress, `${where}.fromAddress`) ?? address },
       smtp: { host: smtpHost ?? '', port: optInt(m.smtpPort, `${where}.smtpPort`, 1) ?? 465, user: smtpUser, pass },
       imap: {
@@ -468,7 +507,7 @@ export function loadConfig(opts: LoadOptions = {}) {
       replyFrom,
       delaySeconds: { min: delayMin, max: delayMax },
       defaultProfile: profile ?? inProfiles[0],
-      problem: pass ? undefined : `not set up: no password (${envPrefix(id)}PASSWORD in ${dotenvFile}, or the Keychain: mailordomo secret set ${id})`,
+      problem,
     };
   });
 

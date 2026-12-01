@@ -4,11 +4,13 @@
 #
 # Checks the staged changes (added lines and file names) for:
 #   1. forbidden paths: .env files, data folders, *.eml, build/, .claude/, backups, a home copied into the repo
-#   2. the mailbox passwords: from <home>/.env (and a legacy repo .env), and the Keychain entries of the
-#      mailboxes in <home>/config.json (service "mailordomo"; MAILORDOMO_KEYCHAIN=0 skips them)
+#   2. the mailbox secrets (passwords, Google refresh tokens, the Google OAuth client secret): from
+#      <home>/.env (and a legacy repo .env), and the Keychain entries of the mailboxes in
+#      <home>/config.json plus "google-oauth-client" (service "mailordomo"; MAILORDOMO_KEYCHAIN=0 skips them)
 #   3. <home>/denylist.txt: private strings (names, addresses, customers, domains), one per line, "#"
 #      comments, matched case-insensitively. An added line containing "denylist:allow" is exempt.
 #   4. anything that looks like a credential assignment
+#   5. anything shaped like a Google access or refresh token or OAuth client secret
 # The home is MAILORDOMO_HOME, default ~/Library/Application Support/Mailordomo. Secrets are compared in
 # memory and never printed or passed as an argument; a finding names only the file and the rule.
 # Written for bash 3.2 (macOS /bin/bash).
@@ -53,7 +55,7 @@ check_env_file() {
   [[ -f "$envfile" ]] || return 0
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     key="${key#export }"
-    [[ "$key" =~ ^(PASSWORD|SMTP_PASS|MAILBOX_[A-Z0-9_]+_(PASSWORD|SMTP_PASS))$ ]] || continue
+    [[ "$key" =~ ^(PASSWORD|SMTP_PASS|GOOGLE_OAUTH_CLIENT_SECRET|MAILBOX_[A-Z0-9_]+_(PASSWORD|SMTP_PASS|REFRESH_TOKEN))$ ]] || continue
     value="${value%$'\r'}"
     value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
     [[ ${#value} -ge 4 ]] || continue
@@ -75,12 +77,13 @@ elif [[ "${MAILORDOMO_KEYCHAIN:-1}" != "0" ]] && command -v security >/dev/null 
     echo "pre-commit: warning: can't read the mailboxes from $home/config.json (node missing or invalid JSON); Keychain passwords aren't checked" >&2
     ids=""
   fi
+  ids="$ids"$'\n'"google-oauth-client"
   while IFS= read -r id; do
     [[ -z "$id" ]] && continue
     secret="$(security find-generic-password -s mailordomo -a "$id" -w 2>/dev/null || true)"
     [[ ${#secret} -ge 4 ]] || continue
     if [[ "$added" == *"$secret"* ]]; then
-      echo "pre-commit: staged changes contain the Keychain password of mailbox $id, in:" >&2
+      echo "pre-commit: staged changes contain the Keychain secret of \"$id\", in:" >&2
       files_with "$secret"
       fail=1
     fi
@@ -131,6 +134,16 @@ if grep -qE '(PASSWORD|SMTP_PASS|_TOKEN|API_KEY|SECRET)[[:space:]]*[=:][[:space:
     git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' |
       grep -oE '[A-Za-z_]*(PASSWORD|SMTP_PASS|_TOKEN|API_KEY|SECRET)[[:space:]]*[=:][[:space:]]*["'\'']?[^[:space:]"'\''#]{4,}' |
       sed -E "s|[=:].*|=****|; s|^|  $f: |" >&2
+  done <<< "$files"
+  fail=1
+fi
+
+# 5. Anything shaped like a Google access token, refresh token or OAuth client secret
+if grep -qE '(ya29\.[A-Za-z0-9_-]{20,}|1//0[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,})' <<< "$added"; then
+  echo "pre-commit: staged changes contain something shaped like a Google token or client secret, in:" >&2
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' | grep -qE '(ya29\.[A-Za-z0-9_-]{20,}|1//0[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,})' && printf '  %s\n' "$f" >&2
   done <<< "$files"
   fail=1
 fi

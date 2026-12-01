@@ -1,6 +1,10 @@
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { config, type MailboxConfig } from './config.ts';
+import { OAuthError, TokenSource } from './oauth.ts';
+
+/** Access tokens of the `auth: "google"` mailboxes (refreshed from the stored refresh token). */
+export const tokens = new TokenSource();
 
 export interface SendResult {
   response?: string;
@@ -23,25 +27,39 @@ export class SendError extends Error {
   }
 }
 
-// One SMTP transport per mailbox, created on first use.
+// One SMTP transport per password mailbox, created on first use. An OAuth mailbox gets a new one per
+// use, carrying the current access token (they live an hour).
 const transports = new Map<string, ReturnType<typeof nodemailer.createTransport>>();
 
-function smtpFor(mailbox: MailboxConfig) {
+const smtpOptions = (mailbox: MailboxConfig) => ({
+  host: mailbox.smtp.host,
+  port: mailbox.smtp.port,
+  secure: mailbox.smtp.port === 465,
+  connectionTimeout: 20_000,
+  greetingTimeout: 20_000,
+  socketTimeout: 60_000,
+});
+
+async function smtpFor(mailbox: MailboxConfig) {
+  if (mailbox.oauth) {
+    const accessToken = await tokens.accessToken(mailbox);
+    return nodemailer.createTransport({ ...smtpOptions(mailbox), auth: { type: 'OAuth2', user: mailbox.smtp.user, accessToken } });
+  }
   let smtp = transports.get(mailbox.id);
   if (!smtp) {
-    smtp = nodemailer.createTransport({
-      host: mailbox.smtp.host,
-      port: mailbox.smtp.port,
-      secure: mailbox.smtp.port === 465,
-      auth: { user: mailbox.smtp.user, pass: mailbox.smtp.pass },
-      connectionTimeout: 20_000,
-      greetingTimeout: 20_000,
-      socketTimeout: 60_000,
-    });
+    smtp = nodemailer.createTransport({ ...smtpOptions(mailbox), auth: { user: mailbox.smtp.user, pass: mailbox.smtp.pass } });
     transports.set(mailbox.id, smtp);
   }
   return smtp;
 }
+
+/**
+ * A token problem as the queue understands it. Nothing reached SMTP yet, so both kinds are safe to
+ * keep queued: "sign in again" / a rejected client pauses the mailbox (like a refused password);
+ * network trouble is retried later.
+ */
+const tokenSendError = (err: OAuthError): SendError =>
+  err.kind === 'transient' ? new SendError(`Could not get a sign-in token: ${err.message}`, 'transient', 'ECONNECTION') : new SendError(err.message, 'fatal', 'EAUTH');
 
 const TRANSIENT_CODES = new Set(['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNRESET', 'ECONNREFUSED', 'EPROTOCOL']);
 // Responses that suggest the account is being throttled or flagged — keep going would make it worse.
@@ -54,15 +72,25 @@ export async function sendRaw(mailbox: MailboxConfig, envelope: { from: string; 
   }
   // The queue never picks a mail from a mailbox that isn't set up; this is the last guard.
   if (mailbox.problem) throw new SendError(`Mailbox ${mailbox.id} is ${mailbox.problem}`, 'fatal');
+  let smtp;
   try {
-    const info = await smtpFor(mailbox).sendMail({ envelope, raw });
+    smtp = await smtpFor(mailbox);
+  } catch (err) {
+    if (err instanceof OAuthError) throw tokenSendError(err);
+    throw err;
+  }
+  try {
+    const info = await smtp.sendMail({ envelope, raw });
     return {
       response: info.response,
       accepted: (info.accepted ?? []).map(String),
       rejected: (info.rejected ?? []).map(String),
     };
   } catch (err) {
-    throw classify(err as { message: string; code?: string; responseCode?: number; response?: string });
+    const e = classify(err as { message: string; code?: string; responseCode?: number; response?: string });
+    // A refused token: the next try (after the owner resumes) gets a fresh one.
+    if (mailbox.oauth && e.code === 'EAUTH') tokens.invalidate(mailbox.id);
+    throw e;
   }
 }
 
@@ -99,12 +127,16 @@ export function inspectResponse(result: SendResult, expected: string[]): string[
   return warnings;
 }
 
-export function imapClient(mailbox: MailboxConfig) {
+/** A new (not yet connected) IMAP client; an OAuth mailbox's carries a current access token. `fresh`: refresh it first. */
+export async function imapClient(mailbox: MailboxConfig, opts: { fresh?: boolean } = {}) {
+  const auth = mailbox.oauth
+    ? { user: mailbox.smtp.user, accessToken: await tokens.accessToken(mailbox, opts) }
+    : { user: mailbox.smtp.user, pass: mailbox.smtp.pass };
   const client = new ImapFlow({
     host: mailbox.imap.host,
     port: mailbox.imap.port,
     secure: true,
-    auth: { user: mailbox.smtp.user, pass: mailbox.smtp.pass },
+    auth,
     logger: false,
     // The default is 90 s; a server that hasn't answered in 30 s is better tried again (mailbox.ts retries).
     connectionTimeout: 30_000,
@@ -134,13 +166,19 @@ export async function checkConnections(mailbox: MailboxConfig): Promise<{ smtp: 
     if (!mailbox.send) {
       result.smtp = 'not used (read-only mailbox)';
     } else {
-      await smtpFor(mailbox).verify();
+      await (await smtpFor(mailbox)).verify();
       result.smtp = `ok (${mailbox.smtp.host}:${mailbox.smtp.port})`;
     }
   } catch (err) {
     result.smtp = `FAILED: ${(err as Error).message}`;
   }
-  const client = imapClient(mailbox);
+  let client;
+  try {
+    client = await imapClient(mailbox);
+  } catch (err) {
+    result.imap = `FAILED: ${(err as Error).message}`;
+    return result;
+  }
   try {
     await client.connect();
     const sent = !mailbox.send ? 'read-only' : mailbox.imap.appendSent ? `Sent folder: "${await findSentFolder(mailbox, client)}"` : 'the server files sent mail itself';

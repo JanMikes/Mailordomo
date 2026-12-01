@@ -13,6 +13,7 @@ with the design choices made.
 - Inbox triage with Haiku and Sonnet escalation (2026-11-02).
 - Passwords in the macOS Keychain, profiles, the home folder, named signatures, daily backup, the
   generic skill and the public repository (2026-11-30).
+- OAuth2 sign-in for Google mailboxes without app passwords (2026-12-01).
 
 ## Profiles (ideas)
 
@@ -26,8 +27,6 @@ with the design choices made.
   provider preset, a profile, `secret set`) instead of copying `examples/home/`.
 - **Per-profile backup exclusion** (`backup: false`, e.g. for private mail). Needs a profile's data to be
   separable: today the audit log, follow-ups, people notes and inbox/triage state are shared files.
-- **OAuth2 for Google Workspace / Gmail** (XOAUTH2 for IMAP and SMTP) for accounts where app passwords
-  are disabled; tokens in the Keychain like passwords.
 
 ## Inbox triage (ideas)
 

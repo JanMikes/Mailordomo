@@ -70,6 +70,10 @@ ids and their order (it prints key names and counts only, never values).
 It never appears on a command line or in a log. Alternatively, `MAILBOX_<ID>_PASSWORD` lines in
 `<home>/.env` (chmod 600). A mailbox without a password shows as "not set up" and isn't read.
 
+A Google account that can't create app passwords (Workspace policy, Advanced Protection) signs in with
+OAuth2 instead: `"auth": "google"` on the mailbox, your own OAuth client in Google Cloud, then
+`./bin/mailordomo.ts auth google <mailbox id>`. See [docs/oauth-google.md](docs/oauth-google.md).
+
 **3. Install.**
 
 ```bash
@@ -104,7 +108,7 @@ place and the commands to go back are printed.
 ```
 <home>/
   config.json               owner, mailboxes, profiles, signatures, settings, CLI aliases, skill triggers
-  .env                      optional: MAILBOX_<ID>_PASSWORD lines (chmod 600)
+  .env                      optional: MAILBOX_<ID>_PASSWORD lines (chmod 600), GOOGLE_OAUTH_CLIENT_SECRET
   signatures/<name>/        signature.html, signature.txt, and any cid: images
   profiles/<id>/context.md  instructions for Claude in that profile (tone, sign-off, facts, people)
   profiles/<id>/triage.md   optional: what's urgent in that profile, for triage
@@ -123,7 +127,9 @@ that name the offending key.
   else's behalf, with the person in Reply-To).
 - **mailboxes**: one entry per account: `address`, `provider` or `smtpHost`/`imapHost`, optional
   `name`, `label`, `signature`, `send: false` for a mailbox you only read (its mail is answered from
-  `replyFrom`), `pollSeconds`, folder overrides, and `profile` (its default profile when it's in several).
+  `replyFrom`), `pollSeconds`, folder overrides, `profile` (its default profile when it's in several),
+  and `auth: "google"` for an OAuth2 sign-in (with top-level `oauth.google.clientId`, see
+  [docs/oauth-google.md](docs/oauth-google.md)).
   The first mailbox's refs have no prefix (`inbox:12`); the others' do (`support/inbox:12`).
 - **profiles**: `label`, a one-line `description`, `mailboxes`, `sendFrom` (the first is the default),
   `repos` (directories whose Claude Code sessions belong to the profile; `~` and globs allowed),
