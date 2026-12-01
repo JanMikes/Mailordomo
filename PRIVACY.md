@@ -3,7 +3,8 @@
 Mailordomo is software you run on your own Mac. Its authors run no server, receive no data and collect
 no analytics. This file describes what the software itself does with your data. It also serves as the
 privacy policy link of the Google OAuth client you create for it (see
-[docs/oauth-google.md](docs/oauth-google.md)); that client is yours, used only by you.
+[docs/oauth-google.md](docs/oauth-google.md)); that client is yours, used only by you. The same text is
+published at https://mailordomo.thedevs.cz/privacy.
 
 ## What it stores, and where
 

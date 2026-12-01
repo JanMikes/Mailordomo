@@ -1,0 +1,140 @@
+:root {
+  --navy: #2b3578;
+  --coral: #ec726f;
+  --ink: #1a1f2b;
+  --muted: #535b6b;
+  --paper: #f6f7f9;
+  --sheet: #ffffff;
+  --rule: #d9dee6;
+  --note: #eef1f8;
+  --measure: 68ch;
+  --stripe: repeating-linear-gradient(-45deg, var(--coral) 0 14px, var(--sheet) 14px 22px, var(--navy) 22px 36px, var(--sheet) 36px 44px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e8ebf2;
+    --muted: #a6aebd;
+    --paper: #12151c;
+    --sheet: #1b1f29;
+    --rule: #2e3442;
+    --note: #232a3a;
+    --navy: #8f9be6;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.0625rem/1.6 "Schibsted Grotesk", system-ui, sans-serif;
+}
+a { color: var(--navy); text-underline-offset: 0.18em; }
+a:focus-visible, .button:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; border-radius: 4px; }
+code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.875rem; }
+
+.top, main > section, .bottom { padding-inline: max(16px, calc((100vw - 1120px) / 2)); }
+
+.top {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding-block: 20px;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.125rem; color: var(--ink); text-decoration: none; }
+.top nav { display: flex; gap: 20px; flex-wrap: wrap; }
+.top nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+.top nav a:hover { color: var(--ink); }
+
+h1, h2, h3 { line-height: 1.12; letter-spacing: -0.015em; margin: 0; }
+h1 { font-size: clamp(2.5rem, 6vw, 4.25rem); font-weight: 800; max-width: 14ch; }
+h2 { font-size: clamp(1.6rem, 3vw, 2.125rem); font-weight: 700; margin-bottom: 28px; }
+h3 { font-size: 1.125rem; font-weight: 700; margin-bottom: 6px; }
+p { margin: 0 0 1em; max-width: var(--measure); }
+
+.hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 56px; align-items: center;
+  padding-block: 48px 88px;
+}
+.lede { font-size: 1.25rem; color: var(--muted); margin-top: 24px; max-width: 46ch; }
+.cta { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; margin-top: 32px; }
+.button {
+  display: inline-block; background: var(--navy); color: #fff; text-decoration: none; font-weight: 700;
+  padding: 13px 22px; border-radius: 8px;
+}
+@media (prefers-color-scheme: dark) { .button { color: #12151c; } }
+.button:hover { filter: brightness(1.1); }
+.quiet { font-weight: 500; }
+
+/* The one loud thing: the draft, framed like an airmail envelope. */
+.airmail { margin: 0; }
+.airmail .letter {
+  position: relative; background: var(--sheet); padding: 30px 30px 26px;
+  border: 12px solid transparent; border-image: var(--stripe) 12;
+  box-shadow: 0 24px 48px -28px rgba(26, 31, 43, 0.45);
+  transform: rotate(-1.2deg);
+}
+.note { background: var(--note); border-radius: 6px; padding: 10px 14px; font-size: 0.9rem; color: var(--muted); }
+.note strong { color: var(--ink); font-weight: 700; }
+.fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 18px 0; font-size: 0.9rem; }
+.fields dt { color: var(--muted); }
+.fields dd { margin: 0; overflow-wrap: anywhere; }
+.body { border-top: 1px solid var(--rule); padding-top: 16px; }
+.body p { margin-bottom: 0.8em; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 18px; font-size: 0.9rem; font-weight: 700; }
+.approve { background: var(--navy); color: #fff; padding: 8px 16px; border-radius: 6px; }
+@media (prefers-color-scheme: dark) { .approve { color: #12151c; } }
+.edit { border: 1px solid var(--rule); padding: 7px 14px; border-radius: 6px; }
+.followup { font-weight: 500; color: var(--muted); }
+.airmail figcaption { margin-top: 22px; font-size: 0.9rem; color: var(--muted); max-width: 48ch; }
+@media (prefers-reduced-motion: no-preference) {
+  .airmail .letter { animation: settle 0.9s cubic-bezier(.2, .8, .2, 1) both; }
+  @keyframes settle { from { opacity: 0; transform: translateY(18px) rotate(2.5deg); } }
+}
+
+.band { background: var(--sheet); border-block: 1px solid var(--rule); padding-block: 72px; }
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; }
+.steps li { counter-increment: step; }
+.steps li::before {
+  content: counter(step); display: block; font-weight: 800; font-size: 2.5rem; line-height: 1; color: var(--coral); margin-bottom: 14px;
+}
+.steps p { color: var(--muted); font-size: 0.975rem; }
+
+.features { padding-block: 72px; }
+.pairs { display: grid; grid-template-columns: 12rem minmax(0, var(--measure)); gap: 18px 32px; margin: 0; }
+.pairs dt { font-weight: 700; }
+.pairs dd { margin: 0; color: var(--muted); }
+
+.rules { list-style: none; padding: 0; margin: 0; max-width: 78ch; display: grid; gap: 16px; }
+.rules li { padding-left: 20px; border-left: 3px solid var(--coral); color: var(--muted); }
+.rules strong { color: var(--ink); }
+
+.install { padding-block: 72px; }
+.install pre {
+  background: var(--ink); color: #e8ebf2; padding: 20px 22px; border-radius: 8px; overflow-x: auto; max-width: 860px; line-height: 1.7;
+}
+@media (prefers-color-scheme: dark) { .install pre { background: #0d1016; } }
+.install p code { background: var(--note); padding: 2px 6px; border-radius: 4px; }
+
+.bottom { border-top: 1px solid var(--rule); padding-block: 32px 48px; color: var(--muted); font-size: 0.95rem; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bottom p { margin: 0; }
+.bottom p + p a { margin-left: 18px; }
+
+/* Privacy page */
+.doc { padding-block: 24px 72px; }
+.doc h1 { font-size: clamp(2rem, 5vw, 3rem); max-width: none; margin-bottom: 24px; }
+.doc h2 { font-size: 1.35rem; margin: 36px 0 12px; }
+.doc ul { max-width: var(--measure); padding-left: 1.2em; }
+.doc li { margin-bottom: 0.6em; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; gap: 48px; padding-block: 24px 64px; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  body { font-size: 1rem; }
+  .airmail .letter { padding: 20px 18px; transform: none; }
+  .steps, .pairs { grid-template-columns: 1fr; }
+  .pairs { gap: 4px; }
+  .pairs dd { margin-bottom: 14px; }
+  .band, .features, .install { padding-block: 56px; }
+}

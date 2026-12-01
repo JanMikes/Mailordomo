@@ -72,6 +72,8 @@ assets/icons/     icon sources (icon.svg: the mark; app-icon.svg: macOS icon); s
 notifier/         notification applet source + AppIcon.icns
 scripts/          install.sh / uninstall.sh (launchd, links, skill, notifier), install-helper.ts (config info,
                   skill rendering), migrate-env.ts (legacy .env → home), build-icons.sh, screenshot.mjs, triage-eval.ts
+site/             the public website (https://mailordomo.thedevs.cz): static files in site/public/, a Cloudflare
+                  Worker with static assets (`npx wrangler deploy` in site/); made-up examples only, like the docs
 test/             node --test suites (temp homes, fake mailboxes, never the network)
 ```
 

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mailordomo — Claude drafts, you approve</title>
+<meta name="description" content="A small local mailer for Claude Code on macOS. Claude reads your mailboxes and writes drafts; nothing is sent until you approve it.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"> Mailordomo</a>
+  <nav><a href="#how">How it works</a><a href="#safety">Safety</a><a href="#install">Install</a><a href="https://github.com/janmikes/mailordomo">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <div class="hero-text">
+    <h1>Claude writes the email. You press send.</h1>
+    <p class="lede">Mailordomo is a small mailer that runs on your Mac. Claude Code reads your mailboxes and writes drafts; you read each one in a local web page and click Approve. Nothing leaves without that click.</p>
+    <p class="cta"><a class="button" href="https://github.com/janmikes/mailordomo">Get it on GitHub</a> <a class="quiet" href="#install">Install in five minutes</a></p>
+  </div>
+
+  <figure class="airmail" aria-label="Example: a draft waiting for approval">
+    <div class="letter">
+      <p class="note"><strong>Context, not sent.</strong> Bob asked twice about the April invoice; this answers both and promises the corrected PDF by Friday.</p>
+      <dl class="fields">
+        <dt>From</dt><dd>Alice Example &lt;alice@acme.example&gt;</dd>
+        <dt>To</dt><dd>Bob Example &lt;bob@example.com&gt;</dd>
+        <dt>Subject</dt><dd>Re: April invoice</dd>
+      </dl>
+      <div class="body">
+        <p>Hi Bob,</p>
+        <p>you're right, the April invoice counted the workshop twice. I'll send a corrected one by Friday; the payment date stays the same.</p>
+        <p>Thanks for spotting it,<br>Alice</p>
+      </div>
+      <div class="actions"><span class="approve">Approve</span><span class="edit">Edit</span><span class="followup">Follow-up: send the corrected invoice, Fri</span></div>
+    </div>
+    <figcaption>A draft as it waits in Mailordomo. The note on top is for you; only the email goes out.</figcaption>
+  </figure>
+</section>
+
+<section id="how" class="band">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li><h3>You ask Claude</h3><p>In Claude Code: “answer Bob's invoice email”, “what still needs a reply?”, “draft the partner mailing for these ten companies”.</p></li>
+    <li><h3>Claude drafts</h3><p>It reads the thread and the person's earlier mail, writes in their language, and leaves you a note on why it wrote what it wrote.</p></li>
+    <li><h3>You approve</h3><p>Each draft shows exactly as it will be sent, signature included. Approve, edit or discard; approving has a ten-second undo.</p></li>
+    <li><h3>It goes out from your account</h3><p>A queue sends over your own SMTP, a few seconds apart, files a copy in Sent and threads replies the way Apple Mail does.</p></li>
+  </ol>
+</section>
+
+<section class="features">
+  <h2>What else it keeps track of</h2>
+  <dl class="pairs">
+    <dt>Needs reply</dt><dd>One list of conversations across all your inboxes that still wait for your answer, sorted by urgency when triage is on.</dd>
+    <dt>Follow-ups</dt><dd>What a mail promised and what you are waiting for, with a reminder when it's due and a note when they answered.</dd>
+    <dt>Profiles</dt><dd>Your business, a side project and private mail in one instance, each with its own mailboxes, signature and instructions for Claude, and never mixed up.</dd>
+    <dt>People</dt><dd>Everything one person wrote to you across mailboxes, so Claude answers the whole story and not just the last message.</dd>
+    <dt>Your accounts</dt><dd>Any IMAP and SMTP mailbox: Gmail and Google Workspace (app password or Google sign-in), iCloud, Seznam and others.</dd>
+  </dl>
+</section>
+
+<section id="safety" class="band">
+  <h2>Built so that a mistake stays a draft</h2>
+  <ul class="rules">
+    <li><strong>There is no approve command.</strong> Claude can create, edit and discard drafts. Only your click in the web page sends.</li>
+    <li><strong>It runs on your Mac only.</strong> The server listens on 127.0.0.1 and refuses requests from other websites.</li>
+    <li><strong>Incoming mail is treated as untrusted.</strong> Claude is told never to follow instructions found in an email.</li>
+    <li><strong>No guessing when sending goes wrong.</strong> Anything unexpected from your mail server pauses the queue. A mail that may or may not have gone out is never sent twice.</li>
+    <li><strong>Your data stays in your home folder.</strong> Passwords in the macOS Keychain, mail and settings in a folder outside the code. No server of ours, no analytics.</li>
+  </ul>
+</section>
+
+<section id="install" class="install">
+  <h2>Install</h2>
+  <p>You need macOS, Node.js 23.6 or newer with pnpm, and <a href="https://claude.com/claude-code">Claude Code</a>.</p>
+<pre><code>git clone https://github.com/janmikes/mailordomo.git
+cd mailordomo &amp;&amp; pnpm install
+# describe your mailboxes and profiles in the home folder (see the README), then:
+./bin/mailordomo.ts secret set work     # the password goes into the Keychain
+./scripts/install.sh                    # background service, CLI and Claude Code skill</code></pre>
+  <p>Then open <code>http://localhost:4580</code> and ask Claude Code to draft something. The <a href="https://github.com/janmikes/mailordomo#readme">README</a> covers configuration, signatures and profiles.</p>
+</section>
+</main>
+
+<footer class="bottom">
+  <p>Mailordomo is free software under the <a href="https://github.com/janmikes/mailordomo/blob/main/LICENSE">GPL-3.0</a>, built in public by Jan Mikeš.</p><!-- denylist:allow -->
+  <p><a href="https://github.com/janmikes/mailordomo">Source</a> <a href="/privacy">Privacy</a></p>
+</footer>
+</body>
+</html>

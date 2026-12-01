@@ -22,8 +22,10 @@ own (it does not have to be the mailbox's, and needs no admin rights in its Work
    table → Update → Save. (It's a *restricted* scope; that's fine for an app only you use.)
 5. **Audience**: while the app is in *Testing*, add every mailbox address as a **test user**. In
    Testing, Google ends a sign-in after **7 days**. To stop that, publish the app (Audience → Publish
-   app → "In production"); it needs a homepage and a privacy-policy link on the Branding page (e.g. your
-   fork's README and [PRIVACY.md](../PRIVACY.md)). Don't submit it for verification and don't upload a
+   app → "In production"); it needs a homepage and a privacy-policy link on the Branding page, with their
+   domain under Authorized domains. The project site describes Mailordomo for any user:
+   `https://mailordomo.thedevs.cz` and `https://mailordomo.thedevs.cz/privacy` (domain `thedevs.cz`);
+   or use your fork's README and [PRIVACY.md](../PRIVACY.md). Don't submit it for verification and don't upload a
    logo (a logo makes verification mandatory). Signing in then shows "Google hasn't verified this app":
    **Advanced → Go to Mailordomo**. Unverified apps are limited to 100 users, which is plenty for one.
 6. **Clients → Create client → Desktop app**, name `Mailordomo`, Create. Google shows the **client
