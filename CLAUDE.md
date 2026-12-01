@@ -1,89 +1,140 @@
-# CLAUDE.md — Mailordomo
+# Mailordomo — notes for Claude Code
 
-Standing instructions for Claude Code. Read this at the start of every session. It survives
-context resets; `PROJECT.md` (the spec) and `PLAN.md` (the live plan + progress) are your other
-two durable references — re-read all three when context is fresh.
+A local, single-user approve-then-send mailer. Claude Code sessions read mailboxes and create **email
+drafts** through a CLI; the owner reviews them in a local web UI and clicks **Approve**; a queue sends
+approved mails over the mailbox's SMTP with the profile's HTML signature and stores a copy in the IMAP
+Sent folder. Several **profiles** (a business, a side project, private mail) share one instance; each
+message belongs to exactly one.
 
-## What this is
+Read `docs/architecture.md` before larger changes and add an entry to `docs/decisions.md` when you make
+a design decision worth remembering. Planned features are in `docs/roadmap.md`.
 
-**Mailordomo** is a local-first, AI-native email client for macOS where Claude is the engine,
-not a feature. It treats email as tasks, triages and drafts autonomously in the background,
-tracks commitments three ways, and surfaces what to do next. Full intent lives in `PROJECT.md`.
-Do not re-derive the architecture from memory — `PROJECT.md` is authoritative; if something
-here and there conflict, `PROJECT.md` wins and you should fix this file.
+## Non-negotiables
 
-## Golden rules (do not violate)
+1. **Nothing is sent without the owner's click in the UI.** The CLI and the skill must never
+   approve. Don't add an approve command to `bin/mailordomo.ts`, and don't make drafts auto-approve.
+2. **Credentials never enter git.** They live only in the macOS Keychain (service `mailordomo`,
+   account = mailbox id) or `<home>/.env` (chmod 600), or the shell environment. Never print them, put
+   them in a log or error message, commit them, or copy them into docs or examples. Never put them into
+   `process.env` (child processes such as triage would inherit them). `.githooks/pre-commit` blocks
+   `.env` files, data, the passwords (from `<home>/.env` and the Keychain) and the owner's private
+   strings (`<home>/denylist.txt`); keep it working (`git config core.hooksPath .githooks`).
+3. **Nothing private in the repository.** Config, signatures, profile contexts, mail, caches and the
+   audit log live in the home folder (`MAILORDOMO_HOME`, default
+   `~/Library/Application Support/Mailordomo`), never in the repo; startup refuses a home or data folder
+   inside it. **Docs, tests, examples and commit messages use made-up people only** (Alice Example, Bob,
+   `example.com`, `acme.example`): no real names, addresses, customers, mailbox sizes or stories about
+   real mail.
+4. **Bound to 127.0.0.1 only.** The Host/Origin/Content-Type checks in `src/server.ts` stop other
+   websites from approving mails (CSRF / DNS rebinding). Keep them when adding routes; all mutating
+   routes must stay non-GET and JSON.
+5. **No duplicate sends.** If it's unclear whether SMTP accepted a message (e.g. the process died
+   mid-send), mark it `failed` with an explanation and never retry automatically. See `Queue.recover()`.
+6. **Profiles never mix.** A mail goes out only from its profile's `sendFrom` mailboxes (409 on
+   create/update/approve, re-checked by the queue before SMTP, failing closed). Routing (`profileOf`) may
+   only answer a profile that contains the message's mailbox.
 
-1. **Sending email is ALWAYS manual.** No code path sends mail without an explicit user action.
-   The background daemon may draft (including the sanctioned overdue-nudge case) but never send.
-2. **No two-way database sync, ever.** IMAP is the truth for email; the metadata service is the
-   truth for metadata; the local SQLite + message-file cache is disposable and rebuildable.
-   Tone-memory markdown syncs via the server as arbiter, last-write-wins per file. If you find
-   yourself writing merge/reconciliation logic between two writable stores, stop — you've taken
-   a wrong turn.
-3. **Email bodies never leave the local machine.** Only metadata + subject/snippet/sender go to
-   the server.
-4. **Never commit secrets.** Credentials live in local `{mailboxName}.env` (or Keychain if
-   implemented). Always provide `.env.example`. Scan diffs before committing.
-5. **Claude is invoked as the headless binary** (`claude -p`, `--model` per task). No SDK. Each
-   call is stateless — pass all needed context as files/args; replay history for the refine chat.
-6. **Fixed model routing.** Haiku = triage/extraction; Sonnet = summaries/digest/ranking; Opus =
-   drafts & repo-aware code answers. Never route outgoing-text generation below Opus.
+## Layout
 
-## Autonomous working agreement
+```
+src/configload.ts loads + validates <home>/config.json (pure), secrets (.env / Keychain), settings
+src/config.ts     the server's config instance, mailbox helpers, ownAddresses()
+src/profiles.ts   profileOf (routing), routing.json overrides, sendFrom guard, reply mailbox, signature chain, context.md
+src/scope.ts      which profile a message is in for scoped reads (first-mailbox copy, own outgoing mail)
+src/cliprofile.ts the CLI's profile resolution (--profile, env, alias, cwd) and `secret set` argv
+src/store.ts      Mail type, one JSON file per mail in <data>/mails/, audit.jsonl, validation
+src/compose.ts    plain text → HTML + signature, MIME building (nodemailer MailComposer)
+src/transport.ts  SMTP send + error classification, IMAP client, connection check
+src/mailbox.ts    IMAP: connections (reused, retried), inbox list, read, thread lookup, attachments, index sync; writes only the Sent copy, \Answered and the archive move
+src/mailindex.ts  local header index of every mailbox (<data>/cache/index/): threads without IMAP searches
+src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): read once, reused
+src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
+src/inbox.ts      "Needs reply" view: polls every mailbox's INBOX, merges, classifies, "no reply needed"
+src/triage.ts     inbox priority: classifies "needs reply" mail in the background, rules, overrides, reminders
+src/classify.ts   one mail → verdict via a locked-down `claude -p` (no tools, nonce markers, validated JSON)
+src/followups.ts  follow-ups (promise / expect) on a mail or thread: due dates, reply detection, reminders
+src/people.ts     one person's history across mailboxes (from the index), notes (<data>/people.json), cache warming
+src/duplicates.ts the duplicate check: same message (all profiles), same recipient within 14 days (per profile)
+src/queue.ts      single in-process sender: approval order, random delay, retries, pausing (global / per mailbox)
+src/backup.ts     daily tar.gz of the home (no cache, logs, .env) into BACKUP_DIR, retention
+src/events.ts     change emitter → SSE `/api/events` (UI live updates)
+src/notify.ts     macOS notifications (the notifier app, else osascript)
+src/server.ts     Hono HTTP API + serves the UI
+public/index.html the whole UI (vanilla JS, no build), plus favicons
+bin/mailordomo.ts CLI used by Claude Code (talks to the HTTP API only; `secret set` reads only config.json)
+skill/mailordomo/SKILL.md   generic skill template ({{TRIGGERS}}), rendered by install into ~/.claude/skills/mailordomo/
+examples/home/    a complete sample home for a made-up person (config.json, signature, profile contexts, skill/local.md)
+assets/icons/     icon sources (icon.svg: the mark; app-icon.svg: macOS icon); scripts/build-icons.sh renders them
+notifier/         notification applet source + AppIcon.icns
+scripts/          install.sh / uninstall.sh (launchd, links, skill, notifier), install-helper.ts (config info,
+                  skill rendering), migrate-env.ts (legacy .env → home), build-icons.sh, screenshot.mjs, triage-eval.ts
+test/             node --test suites (temp homes, fake mailboxes, never the network)
+```
 
-- **Push directly to `main`.** Small, coherent commits with clear messages
-  (`feat:`, `fix:`, `chore:`, `test:`, `docs:`).
-- **Keep `main` buildable at every phase boundary.** Never end a session with a broken build.
-- **Use subagents** for independent workstreams (metadata service, IMAP/SMTP sync, Claude job
-  runner, frontend, setup wizard) to parallelize and keep contexts tight.
-- **Update `PLAN.md` as you go** — check off milestones, note decisions, record anything you
-  deferred. It is the running log of the build.
-- When you hit an underspecified decision: pick the simplest option consistent with the golden
-  rules, **record it in `PLAN.md` under "Decisions made"**, and continue. Don't stall.
-- The only mandatory stop is after the initial `PROJECT.md` + `PLAN.md` are committed — wait for
-  approval before implementing. After that, run.
+## Running
 
-## Architecture quick map
+- Node ≥ 23.6 runs the `.ts` files directly (type stripping), with no build step. Only **erasable**
+  TypeScript is allowed: no enums, namespaces or constructor parameter properties. `pnpm typecheck`
+  enforces this (`erasableSyntaxOnly`). Imports use explicit `.ts` extensions.
+- Production: launchd agent `com.mailordomo.server` (installed by `scripts/install.sh`, env
+  `MAILORDOMO_HOME`). Restart after code changes:
+  `launchctl kickstart -k gui/$(id -u)/com.mailordomo.server`. Logs: `<home>/data/logs/server.log`.
+  Re-run `install.sh` after changing CLI aliases, skill triggers, `<home>/skill/` or the skill template.
+- Development, never touching the real queue, data, Keychain or backups — a scratch home and port 4581:
+  ```bash
+  mkdir -p /tmp/mailordomo-dev && cp -R examples/home/. /tmp/mailordomo-dev/
+  MAILORDOMO_HOME=/tmp/mailordomo-dev MAILORDOMO_KEYCHAIN=0 MAILER_DRY_RUN=1 MAILER_NOTIFY=0 MAILER_PORT=4581 node src/server.ts
+  MAILORDOMO_URL=http://localhost:4581 bin/mailordomo.ts …
+  ```
+  Never use the production port (4580). Delete the scratch home when done.
+- Triage and backups are off on a dry-run instance. `TRIAGE=1` turns triage on there (it sends real mail
+  to the model and uses the owner's subscription: keep it to what the test needs); `BACKUP=1` needs a
+  `BACKUP_DIR` of its own, or it would write into the real backup folder.
+- A dev home pointing at real mailboxes builds its own header index and message cache under its data
+  folder (a copy of real mail): delete it when done. `<data>/cache/` is as private as `<data>/mails/`:
+  never commit, paste or print it. Mailbox commands (`inbox`, `read`, `thread`) read the real mailbox
+  even on a dry-run instance (read-only; dry run skips `\Answered` and the archive move). Don't print or
+  paste other people's mail into docs, commits or tests.
+- Real test sends go only to an address of the owner's that they named for it.
 
-- **Email transport:** IMAP/SMTP direct to providers. Bidirectional — moves/flags/sends reflect
-  on the server (Apple Mail / iPhone / Simona stay consistent). Coarse task state mirrors to
-  **real IMAP folders**.
-- **Metadata service:** Dockerized, token-auth API. Source of truth for task state, deadlines,
-  3-way promises, notes, repo pointers, draft history, locks, and subject/snippet/sender for
-  shared digests. Ships `Dockerfile` + GHCR build-and-publish Actions workflow (no deploy) +
-  `README.md`. Default stack Node/TS (Hono/Fastify) unless `PLAN.md` justifies otherwise.
-- **Local app:** Node/TS backend + React/Tailwind/shadcn frontend on localhost; spawns the
-  Claude binary; SQLite index + raw message files as disposable cache; tone-memory markdown
-  files synced via server. Installable as a launchd service.
+## Verifying changes
 
-## Code conventions
+- `pnpm typecheck` and `pnpm test` (`node --test`; tests use temp homes with `MAILORDOMO_KEYCHAIN=0`).
+- Dry-run server + CLI round trip: draft → list → update → approve (curl, dev instance only) → sent.
+- UI: `node scripts/screenshot.mjs http://localhost:4581/#1 /tmp/ui.png`, which screenshots through the
+  DevTools protocol. Don't use Chrome's `--screenshot` flag: with `--virtual-time-budget` it never
+  finishes (the UI polls forever), and without it the preview iframe is captured before hotlinked
+  signature images are painted.
+- Scripts: `bash -n` and `shellcheck`. Never run `install.sh`/`uninstall.sh` to test them on the owner's
+  machine; the pure parts are in `scripts/install-helper.ts`, and `test/install.test.ts` runs both scripts
+  on a scratch HOME with fake `launchctl`, `curl`, `pnpm`, … first on PATH.
+- Icons: edit `assets/icons/*.svg`, then run `scripts/build-icons.sh` (the outputs are committed).
 
-- **TypeScript everywhere it's reasonable**; strict mode on. Share types between client and
-  server via a common package.
-- **Frontend:** React + Tailwind + shadcn/ui + Lucide. Sentence case in UI copy. Light/dark.
-  Don't trap the user in the opinionated view — the 3-pane fallback must always work.
-- **No HTML `<form>` submits where an event handler is cleaner; no browser localStorage as a
-  source of truth.**
-- **Tests:** unit-cover the load-bearing engines — promise extraction (3-way), the task state
-  machine, the do-next ranking, and IMAP folder mapping — plus the metadata API. One thin E2E
-  for poll → triage → draft → send(stub).
-- **Editable per-task system prompts** live as markdown files under a known dir; the app reads
-  them at runtime so they can be tuned without code changes.
+## Committing
 
-## Behavioral invariants to honor in code
+- When a task is finished and verified, commit it without being asked. One commit per task: a short
+  imperative title, then a body saying what changed and why (see `git log`).
+- Before committing, check `git status` / `git diff --staged`: nothing from a home or data folder, no
+  `.env`, no credentials, no real people. Never bypass `.githooks/pre-commit` (`--no-verify`).
+- Don't commit half-done work or a failing `pnpm typecheck`/`pnpm test`; if the task is stopped midway,
+  say what's left instead. Don't push unless the owner asks.
 
-- Task states: `needs-reply → drafted → waiting → follow-up(+deadline) → done` ("done" includes
-  no-reply-needed). Auto-set obvious transitions; propose ambiguous ones.
-- Organizing/moving may be autonomous but **proposed-with-undo and logged**.
-- Learning is **silent + changelog + revertable**, sourced from recurring instructions and the
-  draft-vs-sent diff. Tone memory is layered: project → mailbox → contact (contact overrides).
-- 3-way promise tracker: my promises (deliver) / they asked (I owe) / awaiting them (chase).
-- Do-next ranking order: my promises → sender importance → staleness → consequence.
-- Thread **locks** (`locked_by` + `locked_at` + timeout) prevent Jan/Simona double-handling.
+## Conventions
 
-## When in doubt
-
-Prefer the simplest thing that respects the golden rules. Favor deleting complexity over adding
-sync. Keep the daemon's autonomy conservative for v1 (draft-on-signal), but structure the code
-so eagerness can be raised later without a rewrite.
+- Keep it small: no database, no frontend framework, no build step. Add a dependency only when it
+  clearly earns its place.
+- Every state change of a mail goes through `store.record(mail, event, detail)`. That persists the mail
+  and appends to `<data>/audit.jsonl`.
+- Status flow: `draft → queued → sending → sent | failed`; `draft|queued|failed → discarded`;
+  `discarded → draft`; `queued → draft` (unapprove); `failed → queued` (retry); editing a `failed` mail
+  returns it to `draft`.
+- Anything unexpected from SMTP (non-250 response, rejected recipients, auth or throttling errors,
+  unknown errors) **pauses the queue** and sends a notification. Prefer pausing to guessing.
+- IMAP reading stays read-only. The only writes are `\Answered` after a reply and the owner's "Mark as
+  done" click (move to the archive folder); the CLI and the skill never move, flag or delete mail. Never
+  use `SEARCH HEADER In-Reply-To/References` on Seznam, because it kills the connection. Don't run IMAP
+  commands inside a `fetch()` loop either (imapflow deadlocks); collect first, then download.
+- Replies must keep matching Apple Mail's output. When changing `reply.ts`, compare against a real reply
+  from Sent.
+- Profile-specific text (sign-offs, people, products, business rules) belongs in the owner's
+  `<home>/profiles/<id>/context.md` or `triage.md`, never in the skill template, prompts or code.

@@ -1,0 +1,2613 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mailordomo</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Palette: navy for actions, coral for accents, mint for success, amber and red for warnings. */
+  :root {
+    color-scheme: light;
+    --paper: #F5F6FA;
+    --surface: #FFFFFF;
+    --ink: #1C2150;
+    --ink-2: #5B6080;
+    --ink-3: #8A8FAA;
+    --line: #E3E5EE;
+    --line-strong: #CDD1E0;
+    --navy: #2B3578;
+    --navy-hover: #232C66;
+    --coral: #EC726F;
+    --coral-soft: #FDEDEC;
+    --mint: #1F8A6A;
+    --mint-soft: #E3F3EC;
+    --amber: #B7741A;
+    --amber-soft: #FBF0DF;
+    --red: #C2362F;
+    --red-soft: #FBE8E6;
+    --sel: #ECEEF8;
+    --body: "Figtree", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--paper); color: var(--ink); font: 14px/1.5 var(--body); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  .mono { font-family: var(--mono); font-size: 12px; letter-spacing: -.01em; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+
+  button { font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 7px 13px; display: inline-flex; align-items: center; gap: 8px; transition: background .12s, border-color .12s; }
+  button:hover { border-color: var(--ink-3); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+  button.primary:hover { background: var(--navy-hover); }
+  button.quiet { border-color: transparent; background: transparent; color: var(--ink-2); font-weight: 500; }
+  button.quiet:hover { background: var(--sel); color: var(--ink); }
+  button.danger { color: var(--red); }
+  button.icon { padding: 6px 9px; }
+  kbd { font: 500 11px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .55; }
+
+  /* ---------- header ---------- */
+  header.top { display: flex; align-items: center; gap: 18px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand img { width: 30px; height: 30px; }
+  .brand .name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+
+  /* Profile switcher: All + each profile, with what needs the owner in it (drafts, needs reply, follow-ups due, failed). */
+  .profiles { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; min-width: 0; }
+  .profiles button { flex: none; border: 0; background: transparent; padding: 4px 10px; border-radius: 8px; font-size: 13px; color: var(--ink-2); gap: 6px; }
+  .profiles button:hover { background: var(--sel); color: var(--ink); }
+  .profiles button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(28, 33, 80, .14); }
+  .profiles .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pf, var(--ink-3)); }
+  .profiles .n { font: 500 11px var(--mono); color: var(--ink-3); }
+  .profiles button.on .n { color: var(--navy); }
+  /* A profile's tag on mails, inbox messages and follow-ups when all profiles are shown. */
+  .tag.prof { color: var(--pf); background: var(--pf-soft); border-color: transparent; }
+  header.top > * { flex: none; }
+  header.top button { white-space: nowrap; }
+  /* When the header is crowded, the identity line gives way first, then the profile switcher scrolls. */
+  header.top .identity { flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.top .profiles { flex: 0 1 auto; min-width: 150px; }
+  header.top .spacer { flex: 1; }
+  .identity { color: var(--ink-2); font-size: 13px; }
+  .identity b { color: var(--ink); font-weight: 600; }
+  .dry { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--amber); background: var(--amber-soft); padding: 3px 8px; border-radius: 5px; }
+  .spacer { flex: 1; }
+
+  /* Queue status: an icon per state, colour-coded, plus a short line of text. */
+  .clock { display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); min-width: 200px; }
+  .status-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; flex: none; }
+  .status-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .clock[data-state="idle"] .status-icon { background: var(--mint-soft); color: var(--mint); }
+  .clock[data-state="waiting"] .status-icon { background: var(--sel); color: var(--navy); }
+  .clock[data-state="sending"] .status-icon { background: var(--coral-soft); color: var(--coral); }
+  .clock[data-state="sending"] .status-icon svg { animation: fly 1.2s ease-in-out infinite; }
+  .clock[data-state="paused"] { background: var(--amber-soft); border-color: #EBD3AE; }
+  .clock[data-state="paused"] .status-icon { background: #F6E1BE; color: var(--amber); }
+  .clock[data-state="offline"] .status-icon { background: var(--red-soft); color: var(--red); }
+  .clock-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+  .clock-text strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .clock-text span { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+  @keyframes fly { 50% { transform: translate(2px, -2px); } }
+
+  .banner { display: flex; align-items: center; gap: 14px; padding: 10px 18px; background: var(--amber-soft); border-bottom: 1px solid #EBD3AE; color: #6E4710; font-size: 13px; }
+  .banner b { font-weight: 700; }
+  .banner .reason { flex: 1; min-width: 0; word-break: break-word; }
+
+  /* ---------- layout ---------- */
+  main { flex: 1; display: grid; grid-template-columns: minmax(330px, 410px) 1fr; min-height: 0; }
+  aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
+
+  .tabs { display: flex; justify-content: space-between; gap: 0; padding: 12px 8px 10px; overflow-x: auto; scrollbar-width: none; }
+  .tab { flex: none; justify-content: center; gap: 4px; border: 0; background: transparent; color: var(--ink-2); padding: 7px 5px; border-radius: 8px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .tab:hover { background: var(--sel); color: var(--ink); }
+  .tab .n { font: 500 11px var(--mono); color: var(--ink-3); }
+  .tab.active { background: var(--navy); color: #fff; }
+  .tab.active .n { color: #C9CDF0; }
+  .tab.alert .n { color: #fff; background: var(--red); border-radius: 99px; padding: 0 6px; }
+
+  .chips { display: flex; gap: 6px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; }
+  /* Mailbox filter: all mailboxes (default) or one, for every tab. */
+  .mb-filter { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0 16px; font-size: 12px; color: var(--ink-3); }
+  .mb-filter select { flex: 1; min-width: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+  .mb-filter select.on { border-color: var(--navy); background: var(--sel); color: var(--navy); }
+  .mb-filter select:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  .chip { flex: none; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
+  .chip:hover { border-color: var(--ink-3); }
+  .chip.on { background: var(--coral-soft); border-color: #F5B9B7; color: #A8403D; }
+  .chip .n { font: 500 11px var(--mono); opacity: .7; }
+
+  .bulk { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--paper); font-size: 13px; color: var(--ink-2); }
+  .bulk label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+
+  .list { flex: 1; overflow-y: auto; }
+  .item { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
+  .item:hover { background: #FAFBFD; }
+  .item.selected { background: var(--sel); }
+  .item.selected::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--navy); }
+  .item .lead { padding-top: 2px; }
+  .item input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--navy); margin: 0; cursor: pointer; }
+  .item .pos { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sel); color: var(--navy); font: 600 11px var(--mono); }
+  .item .pos.next { background: var(--coral); color: #fff; }
+  .item .state-dot { display: block; width: 8px; height: 8px; border-radius: 50%; margin: 6px 0 0 5px; }
+  .row1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .who { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .when { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+  .subj { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .snippet { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row3 { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .row3 .snippet { flex: 1; }
+  .tag { flex: none; font-size: 11px; font-weight: 600; color: var(--ink-2); background: var(--paper); border: 1px solid var(--line); padding: 0 7px; border-radius: 99px; }
+  .tag.mbox { color: var(--navy); background: var(--sel); border-color: transparent; }
+  .t-warn { color: var(--amber); } .t-bad { color: var(--red); } .t-ok { color: var(--mint); }
+  /* Triage: priority badges, the spinner while a message is being prioritized */
+  .prio { flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 99px; border: 1px solid transparent; white-space: nowrap; }
+  .prio.urgent { color: #fff; background: var(--red); }
+  .prio.high { color: var(--amber); background: var(--amber-soft); border-color: #EBD3AE; }
+  .prio.normal { color: var(--ink-2); background: var(--paper); border-color: var(--line); }
+  .prio.low { color: var(--ink-3); background: transparent; border-color: var(--line); }
+  .tag.faint { color: var(--ink-3); font-weight: 500; }
+  .tag.by { font: 600 10px var(--mono); padding: 0 5px; color: var(--ink-3); }
+  .item.p-urgent { box-shadow: inset 3px 0 0 var(--red); }
+  .item.p-high { box-shadow: inset 3px 0 0 var(--amber); }
+  .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--line-strong); border-top-color: var(--navy); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .triage-why { color: var(--ink-2); }
+  .triage-meta { color: var(--ink-3); font-size: 12px; }
+  .prio-set { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+  .prio-set button { font-size: 11px; padding: 2px 8px; }
+  .prio-set button.on { background: var(--sel); border-color: var(--navy); color: var(--navy); }
+
+  .empty { padding: 48px 28px; text-align: center; color: var(--ink-2); }
+  .empty strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+  .empty code { font: 12px var(--mono); background: var(--paper); padding: 2px 6px; border-radius: 4px; color: var(--navy); }
+
+  .aside-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+  .aside-foot button { font-size: 12px; padding: 4px 8px; white-space: nowrap; }
+  .keys { display: flex; gap: 10px; flex-wrap: wrap; }
+  .keys span { white-space: nowrap; }
+
+  /* ---------- detail ---------- */
+  section.detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .actionbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .actionbar .nav { display: flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 13px; margin-right: 6px; }
+  .actionbar .nav span { padding: 0 6px; white-space: nowrap; }
+  .actionbar button { white-space: nowrap; }
+  .actionbar label.archive-opt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; white-space: nowrap; margin-right: 4px; }
+  .actionbar label.archive-opt input { accent-color: var(--navy); margin: 0; }
+  .scroll { flex: 1; overflow-y: auto; padding: 22px 26px 30px; }
+  .sheet-head { max-width: 860px; margin: 0 auto 16px; }
+  .sheet-head h2 { margin: 0 0 12px; font-size: 21px; line-height: 1.3; letter-spacing: -.01em; word-break: break-word; }
+  .envelope { display: grid; grid-template-columns: 82px 1fr; gap: 4px 12px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; }
+  .envelope dt { color: var(--ink-3); font-weight: 500; }
+  .envelope dd { margin: 0; word-break: break-word; }
+  .envelope .addr { color: var(--ink-2); }
+  .envelope .re { color: var(--ink-2); }
+  .envelope a { color: var(--navy); }
+  .envelope .re b { color: var(--ink); font-weight: 500; }
+  .context { margin: 0 0 12px; padding: 10px 14px 11px; border-radius: var(--radius); background: var(--sel); border-left: 3px solid var(--navy); font-size: 13px; }
+  .context .label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 3px; }
+  .context .text { white-space: pre-wrap; word-break: break-word; }
+  .context a { color: var(--navy); }
+  .notice { margin-top: 12px; padding: 10px 14px; border-radius: var(--radius); font-size: 13px; background: var(--sel); color: var(--ink); word-break: break-word; display: flex; gap: 10px; align-items: flex-start; }
+  .notice .grow { flex: 1; }
+  .notice.ok { background: var(--mint-soft); color: #145C47; }
+  .notice.warn { background: var(--amber-soft); color: #6E4710; }
+  .notice.bad { background: var(--red-soft); color: #8A231E; }
+  .notice .mono { opacity: .85; }
+
+  .sheet { max-width: 860px; margin: 0 auto; }
+  .sheet-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--ink-3); }
+  .seg { display: inline-flex; background: var(--sel); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; color: var(--ink-2); border-radius: 6px; }
+  .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(28, 33, 80, .12); }
+  .sig-pick { display: inline-flex; align-items: center; gap: 6px; }
+  .sig-pick select { font: inherit; font-size: 12px; color: var(--ink); padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); }
+  .paper { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 2px rgba(28, 33, 80, .04), 0 8px 24px -12px rgba(28, 33, 80, .14); overflow: hidden; }
+  .paper iframe { display: block; border: 0; width: 100%; height: 520px; background: #fff; }
+  .paper pre { margin: 0; padding: 18px 20px; white-space: pre-wrap; font: 13px/1.6 var(--mono); color: #222; }
+  details.history { margin-top: 18px; font-size: 12px; color: var(--ink-2); }
+  details.history summary { cursor: pointer; font-weight: 600; }
+  details.history ol { list-style: none; margin: 8px 0 0; padding: 0; border-left: 2px solid var(--line); }
+  details.history li { padding: 3px 0 3px 12px; }
+  details.history li b { color: var(--ink); font-weight: 600; }
+
+  form.edit { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: 82px 1fr; gap: 10px 12px; align-items: center; }
+  form.edit label { color: var(--ink-3); font-size: 13px; font-weight: 500; }
+  form.edit input, form.edit textarea { font: inherit; width: 100%; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  form.edit input:focus, form.edit textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  form.edit textarea { grid-column: 1 / -1; min-height: 380px; resize: vertical; line-height: 1.6; font-size: 14px; }
+  form.edit textarea.ctx { grid-column: auto; min-height: 88px; font-size: 13px; line-height: 1.5; align-self: start; }
+  form.edit .hint { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; margin-top: -4px; }
+  form.edit label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 400; cursor: pointer; }
+  form.edit label.check input { width: auto; accent-color: var(--navy); }
+  form.edit .notice { grid-column: 1 / -1; margin: 0; }
+  form.edit .static { font-size: 13px; }
+  form.edit .static .addr { color: var(--ink-3); }
+
+  .inbox-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px 6px 16px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+  .inbox-meta button { font-size: 12px; padding: 3px 8px; }
+  .divider { padding: 6px 16px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); background: var(--paper); border-bottom: 1px solid var(--line); }
+  .ask { margin-bottom: 18px; }
+  .ask label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .ask label span { font-weight: 400; color: var(--ink-3); }
+  .ask textarea { font: inherit; width: 100%; min-height: 64px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
+  .ask textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  .thread-loading { padding: 24px; text-align: center; color: var(--ink-3); }
+  details.msg { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; }
+  details.msg summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
+  details.msg summary b { color: var(--ink); }
+  details.msg summary .addr { color: var(--ink-3); font-size: 12px; }
+  details.msg.mine { background: #FAFBFE; }
+  details.msg.this { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
+  .msg-body { padding: 0 14px 14px; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.55; }
+  .msg-body .att { margin-top: 10px; font-size: 12px; color: var(--ink-2); }
+  /* Inline attachments in a conversation: images as thumbnails where the sender put them. */
+  .att-inline { display: block; margin: 8px 0; }
+  .att-inline img { display: block; max-width: min(100%, 360px); max-height: 420px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); }
+  .att-chip { display: inline-block; margin: 4px 0; font-size: 12px; color: var(--ink-2); background: var(--paper); border: 1px solid var(--line); border-radius: 99px; padding: 1px 10px; text-decoration: none; }
+  .att-chip:hover { border-color: var(--ink-3); color: var(--ink); }
+  .att-chip .size { color: var(--ink-3); font: 500 11px var(--mono); margin-left: 4px; }
+  .envelope .atts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .envelope .atts .att-chip { margin: 0; }
+  /* Attachments in the editor: existing ones toggle off (struck through), new ones are removed. */
+  .edit-atts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .edit-atts .att-chip { margin: 0; display: inline-flex; align-items: center; gap: 2px; }
+  .edit-atts .att-chip.off { text-decoration: line-through; opacity: .55; }
+  .edit-atts .att-chip.new { border-color: var(--navy); }
+  .edit-atts .att-chip button { border: 0; background: none; padding: 0 0 0 6px; color: var(--ink-3); font-size: 13px; line-height: 1; cursor: pointer; }
+  .edit-atts .att-chip button:hover { color: var(--ink); }
+  .edit-atts .total { font-size: 12px; color: var(--ink-3); }
+  .edit-atts .total.warn { color: #8A5A12; font-weight: 600; }
+
+  /* ---------- follow-ups ---------- */
+  .fu-icon { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1; }
+  .fu-icon.promise { background: var(--coral-soft); color: #A8403D; }
+  .fu-icon.expect { background: var(--sel); color: var(--navy); }
+  .fu-icon.closed { background: var(--paper); color: var(--ink-3); }
+  .due-bad { color: var(--red); font-weight: 600; } .due-warn { color: var(--amber); font-weight: 600; } .due-ok { color: var(--mint); font-weight: 600; }
+  .fu-block { margin: 12px 0 0; padding: 8px 14px 10px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+  .fu-block .label { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 4px; }
+  .fu-block .label button { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 12px; padding: 2px 8px; }
+  .fu-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; }
+  .fu-row .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fu-row .when { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .fu-row a { color: var(--navy); font: 500 12px var(--mono); text-decoration: none; }
+  .fu-row a:hover { text-decoration: underline; }
+  .fu-row button { font-size: 12px; padding: 2px 8px; }
+  form.fu-add { display: grid; grid-template-columns: auto 1fr 150px auto; gap: 8px; align-items: center; margin-top: 6px; }
+  form.fu-add input, form.fu-add select { font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--ink); min-width: 0; }
+  form.fu-add input:focus, form.fu-add select:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  form.fu-add .hint { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; }
+  form.edit select { font: inherit; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  .snooze { display: inline-flex; gap: 2px; align-items: center; color: var(--ink-3); font-size: 12px; }
+  .snooze button { padding: 6px 8px; font-size: 12px; }
+
+  /* "Move to profile…" on an inbox message */
+  .move-block .opts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; }
+  .move-block label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .move-block input { accent-color: var(--navy); margin: 0; }
+  .move-block .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .move-block .bar button { font-size: 12px; padding: 4px 10px; }
+  .move-block .notice { margin-top: 8px; }
+
+  /* ---------- people ---------- */
+  a.person-link { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--ink-3); }
+  a.person-link:hover { color: var(--navy); border-bottom-color: var(--navy); }
+  .person-block > .label { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; }
+  .person-block > .label b { color: var(--ink); font-weight: 700; }
+  .person-block .sub { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin: 6px 0 0; }
+  .person-block .fu-row a, .person-page .fu-row a:not([data-fu-open]) { font: inherit; color: var(--navy); }
+  .person-page .fu-row .addr { color: var(--ink-3); font-size: 12px; }
+  details.conv > summary .snip { flex: 1; min-width: 0; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person-note { white-space: pre-wrap; word-break: break-word; padding: 4px 0 2px; color: var(--ink); }
+  .person-page .stats { color: var(--ink-2); font-size: 13px; margin: -6px 0 12px; }
+  .person-page textarea { font: inherit; font-size: 13px; width: 100%; min-height: 64px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
+  .person-page textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  .person-page .note-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+  .person-page .note-bar button { margin-left: auto; font-size: 12px; padding: 4px 10px; }
+  details.conv { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; }
+  details.conv > summary { display: flex; align-items: center; gap: 10px; padding: 9px 14px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
+  details.conv > summary b { color: var(--ink); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  details.conv > summary .mono { flex: none; }
+  .conv-body { padding: 0 10px 2px; }
+  .conv-body details.msg { margin-bottom: 8px; }
+
+  .placeholder { margin: auto; text-align: center; color: var(--ink-2); padding: 40px; }
+  .placeholder img { width: 72px; height: 72px; opacity: .9; margin-bottom: 10px; }
+  .placeholder strong { display: block; color: var(--ink); font-size: 15px; }
+
+  /* ---------- toast ---------- */
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translate(-50%, 12px); display: flex; align-items: center; gap: 14px; background: var(--ink); color: #fff; padding: 9px 10px 9px 16px; border-radius: 10px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; max-width: min(640px, 90vw); box-shadow: 0 10px 30px -10px rgba(28, 33, 80, .5); }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast.error { background: var(--red); }
+  #toast button { background: rgba(255, 255, 255, .14); border-color: transparent; color: #fff; padding: 4px 10px; font-size: 12px; }
+  #toast button:hover { background: rgba(255, 255, 255, .26); }
+  /* Emergency stop after approving: big, red, impossible to miss. */
+  #toast.stop { padding: 10px 10px 10px 18px; font-size: 14px; gap: 18px; }
+  #toast.stop button { background: var(--red); color: #fff; font-size: 14px; font-weight: 700; padding: 9px 16px; }
+  #toast.stop button:hover { background: #A52C26; }
+  #toast.stop kbd { border-color: #fff; opacity: .7; }
+  button.stop { background: var(--red); border-color: var(--red); color: #fff; }
+  button.stop:hover { background: #A52C26; border-color: #A52C26; }
+
+  @media (max-width: 860px) {
+    form.fu-add { grid-template-columns: 1fr 1fr; }
+    main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 45vh) 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    .identity, .clock-text span, #checkBtn, .brand .name { display: none; }
+    .clock { min-width: 0; }
+    .actionbar { flex-wrap: wrap; padding: 10px 16px; }
+    .scroll { padding: 16px; }
+    .keys { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/favicon.svg" alt=""><span class="name">Mailordomo</span></div>
+  <nav class="profiles" id="profiles" aria-label="Profile" hidden></nav>
+  <span class="identity" id="identity"></span>
+  <span class="dry" id="dry" hidden>Dry run</span>
+  <span class="spacer"></span>
+  <div class="clock" id="clock" data-state="idle" title="">
+    <span class="status-icon" id="statusIcon" aria-hidden="true"></span>
+    <div class="clock-text"><strong id="clockTitle">Connecting…</strong><span id="clockSub"></span></div>
+  </div>
+  <button id="pauseBtn">Pause sending</button>
+  <button id="checkBtn" class="quiet" title="Log in to SMTP and IMAP without sending anything">Test connection</button>
+</header>
+<div class="banner" id="banner" hidden>
+  <span class="reason"><b>Sending is paused.</b> <span id="bannerReason"></span></span>
+  <button class="primary" id="bannerResume">Resume sending</button>
+</div>
+<div id="mbBanners"></div>
+<main>
+  <aside>
+    <label class="mb-filter" id="mbFilterRow" hidden>Mailbox <select id="mbFilter" aria-label="Show mail of"></select></label>
+    <nav class="tabs" id="tabs"></nav>
+    <div class="chips" id="chips" hidden></div>
+    <div class="bulk" id="bulk" hidden></div>
+    <div class="list" id="list"></div>
+    <div class="aside-foot">
+      <span class="keys" id="keys"></span>
+      <button class="quiet" id="discardedBtn"></button>
+    </div>
+  </aside>
+  <section class="detail" id="detail"></section>
+</main>
+<div id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastAction" hidden></button></div>
+
+<script>
+const TABS = [
+  { key: 'inbox', label: 'Inbox', statuses: [] },
+  { key: 'followups', label: 'Follow-ups', statuses: [] },
+  { key: 'draft', label: 'Drafts', statuses: ['draft'] },
+  { key: 'queue', label: 'Queue', statuses: ['queued', 'sending'] },
+  { key: 'sent', label: 'Sent', statuses: ['sent'] },
+  { key: 'failed', label: 'Failed', statuses: ['failed'] },
+  { key: 'discarded', label: 'Discarded', statuses: ['discarded'], hidden: true },
+];
+
+/** A remembered choice; storage may be unavailable (private window, blocked site data). */
+function stored(key) {
+  try { return localStorage.getItem(key) ?? ''; } catch { return ''; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* not remembered */ }
+}
+
+const state = {
+  tab: 'draft', tag: '', mails: [], status: null, selectedId: null, checked: new Set(),
+  editing: false, previewMode: 'html', lastPreviewKey: null, lastListKey: null, lastScrolledId: null, busy: false,
+  inbox: null, inboxFilter: 'needs', inboxSel: null, threads: new Map(), notes: {},
+  // The person page (#p/<address>) over the detail pane, the hash to go back to, cached /api/person views,
+  // conversations opened there, and their lazily loaded threads.
+  person: null, personBack: '', people: new Map(), openConvs: new Set(), convThreads: new Map(),
+  // Per reply draft: "Also archive their other inbox messages" ticked (off by default). Sent along on approve.
+  archiveSender: new Set(),
+  followUps: [], fuFilter: 'open', fuSel: null, fuEditing: false, fuAddFor: null,
+  // Per reply draft: "Archive conversation" unticked (ticked by default). Sent along on approve.
+  keepInInbox: new Set(),
+  // '' = all mailboxes. Remembered per browser.
+  mailbox: stored('mailordomo.mailbox'),
+  // The profile every list is scoped to ('' = all), remembered per browser; the profiles and signature
+  // names from /api/profiles (null until loaded).
+  profile: stored('mailordomo.profile'),
+  profiles: null, signatures: [],
+  // The open "Move to profile…" form of an inbox message: { messageId, to, sender, error, busy }.
+  move: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const tabOf = (status) => TABS.find((t) => t.statuses.includes(status))?.key ?? 'draft';
+const current = () => state.mails.find((m) => m.id === state.selectedId);
+/** Whether approving this draft archives its conversation once sent (replies only, ticked by default). */
+const archiveOnSend = (m) => !!m?.reply && !state.keepInInbox.has(m.id);
+const secondsUntil = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 1000));
+const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const nameOf = (addr) => addr.match(/^"?([^"<]+?)"?\s*</)?.[1] ?? addr;
+// The owner's mailboxes (from /api/status). With more than one, mails and messages say which one they belong to.
+// Every one of them (who is "you", banners), even when one profile is shown; scopedMailboxes() are the profile's.
+const mailboxes = () => state.status?.mailboxes ?? [];
+const scopedMailboxes = () => (currentProfile() ? mailboxes().filter((mb) => currentProfile().mailboxes.includes(mb.id)) : mailboxes());
+const multiMailbox = () => scopedMailboxes().length > 1;
+const mailboxById = (id) => mailboxes().find((mb) => mb.id === id);
+/** A small tag naming the mailbox, for anything not in the first one shown (untagged = the primary, or the profile's first). */
+const mailboxTag = (id) => {
+  const mb = mailboxById(id);
+  if (!multiMailbox() || !id || id === scopedMailboxes()[0]?.id) return '';
+  return `<span class="tag mbox" title="${esc(mb?.from ?? id)}">${esc(mb?.label ?? id)}</span>`;
+};
+
+// ---------- profiles ----------
+// A profile groups mailboxes (one mailbox can be in several) and every message belongs to exactly one.
+// With one selected, every list (mails, inbox, follow-ups, threads, a person's history) is that profile's.
+const profiles = () => state.profiles ?? [];
+const multiProfile = () => profiles().length > 1;
+const profileById = (id) => profiles().find((p) => p.id === id);
+const currentProfile = () => (state.profile ? profileById(state.profile) : undefined);
+const profileLabel = (id) => profileById(id)?.label ?? id ?? '';
+/** `?profile=<id>` (or `&…`) for the read endpoints while one is selected. */
+const scopeQs = (sep = '?') => (state.profile ? `${sep}profile=${encodeURIComponent(state.profile)}` : '');
+/** The counts of what's shown: the selected profile's, or everything's (/api/status). */
+const scoped = () => (state.profile && state.status?.profiles?.[state.profile]) || state.status;
+// A fixed palette, by the profile's position in config.json: [text, background].
+const PROFILE_COLORS = [['#2B3578', '#ECEEF8'], ['#A8403D', '#FDEDEC'], ['#145C47', '#E3F3EC'], ['#8A5A12', '#FBF0DF'], ['#5B3A8C', '#EFE9F8'], ['#1F6680', '#E2F1F6']];
+const profileColor = (id) => PROFILE_COLORS[Math.max(0, profiles().findIndex((p) => p.id === id)) % PROFILE_COLORS.length];
+const profileStyle = (id) => `--pf:${profileColor(id)[0]};--pf-soft:${profileColor(id)[1]}`;
+/** The profile's tag on a mail, inbox message or follow-up: only while all profiles are shown. */
+const profileTag = (id) => (!multiProfile() || state.profile || !id ? '' : `<span class="tag prof" style="${profileStyle(id)}" title="Profile ${esc(profileLabel(id))}">${esc(profileLabel(id))}</span>`);
+/** A command for the prompts Claude gets, in the item's own profile. */
+const cli = (command, profile) => `mailordomo ${command}${profile ? ` --profile ${profile}` : ''}`;
+const primaryId = () => mailboxes().find((mb) => mb.primary)?.id;
+// The mailbox filter. A mail belongs to the mailbox it's sent from and, for a reply, to the mailbox of
+// the message it answers (a read-only mailbox's mail is answered from its replyFrom mailbox). An inbox message
+// belongs to every mailbox it's in; a follow-up to the mailboxes of its mail or message.
+const mailInFilter = (m) => !state.mailbox || (m.mailbox ?? primaryId()) === state.mailbox || (m.reply && (m.reply.mailbox ?? primaryId()) === state.mailbox);
+const itemInFilter = (i) => !state.mailbox || i.mailbox === state.mailbox || !!i.alsoIn?.some((c) => c.mailbox === state.mailbox);
+const fuInFilter = (f) => !state.mailbox || !!f.mailboxes?.includes(state.mailbox);
+const filteredMails = () => state.mails.filter(mailInFilter);
+function setMailboxFilter(id) {
+  state.mailbox = id;
+  store('mailordomo.mailbox', id);
+  state.tag = '';
+  state.lastListKey = null;
+  state.lastScrolledId = null;
+  state.checked.clear();
+  if (!visible().some((m) => m.id === state.selectedId)) state.selectedId = visible()[0]?.id ?? null;
+  if (!inboxVisible().some((i) => i.messageId === state.inboxSel)) state.inboxSel = inboxVisible()[0]?.messageId ?? null;
+  if (!fuVisible().some((f) => f.id === state.fuSel)) state.fuSel = fuVisible()[0]?.id ?? null;
+  render(true);
+}
+/**
+ * Shows one profile ('' = all). Everything loaded for the other scope is dropped (lists, conversations,
+ * people), then loaded again; `reload: false` only changes the choice. Resolves once the lists are in.
+ */
+function setProfile(id, { reload = true } = {}) {
+  if (id === state.profile && reload) return Promise.resolve();
+  state.profile = id;
+  store('mailordomo.profile', id);
+  if (!reload) return Promise.resolve();
+  state.mails = [];
+  state.inbox = null;
+  state.followUps = [];
+  state.threads.clear();
+  state.people.clear();
+  state.convThreads.clear();
+  state.openConvs.clear();
+  state.checked.clear();
+  Object.assign(state, { selectedId: null, inboxSel: null, fuSel: null, editing: false, fuEditing: false, person: null, move: null, tag: '', lastListKey: null, lastPreviewKey: null, lastScrolledId: null });
+  if (state.mailbox && !scopedMailboxes().some((mb) => mb.id === state.mailbox)) setMailboxFilter('');
+  history.replaceState(null, '', state.tab === 'inbox' ? '#inbox' : state.tab === 'followups' ? '#followups' : '#');
+  render(true);
+  return refresh(true);
+}
+
+/** What needs you in a profile (or in all): drafts, failed mail, messages needing a reply, follow-ups due or answered. */
+function needsYou(c) {
+  if (!c) return { n: 0, title: '' };
+  const parts = [[c.counts?.draft, 'draft', 'drafts'], [c.counts?.failed, 'failed', 'failed'], [c.inbox?.needsReply, 'needs a reply', 'need a reply'], [c.followUps?.attention, 'follow-up due or answered', 'follow-ups due or answered']];
+  const n = parts.reduce((sum, [v]) => sum + (v ?? 0), 0);
+  return { n, title: parts.filter(([v]) => v).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`).join(' · ') || 'Nothing waiting' };
+}
+
+/** The switcher in the header: All + each profile, with its count. Hidden with a single profile. */
+function renderProfiles() {
+  const el = $('profiles');
+  el.hidden = !multiProfile();
+  if (el.hidden) return;
+  const all = needsYou(state.status);
+  const pill = (id, label, c, style = '') => `<button class="${state.profile === id ? 'on' : ''}" data-profile="${esc(id)}" title="${esc(c.title)}" ${style ? `style="${style}"` : ''}>${id ? '<span class="dot"></span>' : ''}${esc(label)}${c.n ? ` <span class="n">${c.n}</span>` : ''}</button>`;
+  const before = el._html;
+  setHtml(el, pill('', 'All', all) + profiles().map((p) => pill(p.id, p.label, needsYou(state.status?.profiles?.[p.id]), profileStyle(p.id))).join(''));
+  // Many profiles in a narrow window: the switcher scrolls; keep the selected one in view.
+  if (el._html !== before) el.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function renderMailboxFilter() {
+  const row = $('mbFilterRow');
+  row.hidden = !multiMailbox();
+  if (row.hidden) return;
+  // A mailbox removed from the config, or outside the profile: back to all.
+  if (state.mailbox && !scopedMailboxes().some((mb) => mb.id === state.mailbox)) state.mailbox = '';
+  const sel = $('mbFilter');
+  setHtml(sel, [`<option value="">All mailboxes</option>`]
+    .concat(scopedMailboxes().map((mb) => `<option value="${esc(mb.id)}">${esc(mb.label)} · ${esc(mb.address)}${mb.send ? '' : ' (read-only)'}</option>`))
+    .join(''));
+  sel.value = state.mailbox;
+  sel.classList.toggle('on', !!state.mailbox);
+}
+// Every mailbox's address plus the owner's other ones (owner.ownAddresses).
+const ownAddresses = () => new Set([...mailboxes().map((mb) => mb.address.toLowerCase()), ...(state.status?.config.ownAddresses ?? [])]);
+const isOwn = (formatted) => ownAddresses().has((formatted?.match(/<([^>]+)>$/)?.[1] ?? formatted ?? '').toLowerCase());
+const addrHtml = (addr) => {
+  const m = addr.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
+  return m ? `${esc(m[1])} <span class="addr">&lt;${esc(m[2])}&gt;</span>` : esc(addr);
+};
+
+function relTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), diff = (Date.now() - d) / 1000;
+  if (diff < 45) return 'just now';
+  if (diff < 3600) return `${Math.round(diff / 60)} min ago`;
+  if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+/** First meaningful line of the body — skips a greeting like "Hi Bob," so drafts are distinguishable. */
+function snippet(body) {
+  const lines = body.split('\n').map((l) => l.trim()).filter(Boolean);
+  const start = lines.length > 1 && /[,!]$/.test(lines[0]) && lines[0].length < 40 ? 1 : 0;
+  return lines.slice(start).join(' ');
+}
+
+function visible() {
+  const tab = TABS.find((t) => t.key === state.tab);
+  let list = filteredMails().filter((m) => tab.statuses.includes(m.status) && (!state.tag || m.tag === state.tag));
+  if (state.tab === 'queue') list.sort((a, b) => (a.approvedAt ?? '').localeCompare(b.approvedAt ?? '') || a.id - b.id);
+  if (state.tab === 'sent' || state.tab === 'discarded' || state.tab === 'failed') list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return list;
+}
+
+// ---------- toast ----------
+let toastTimer, toastTicker, toastAction = null;
+/**
+ * `until` (ms timestamp) keeps the toast up until then; `message` may then be a function of the
+ * seconds left. `stop: true` renders the action as the big red emergency-stop button.
+ */
+function toast(message, { error = false, action, until, stop = false } = {}) {
+  const el = $('toast');
+  const btn = $('toastAction');
+  clearTimeout(toastTimer);
+  clearInterval(toastTicker);
+  toastAction = action ?? null;
+  btn.hidden = !action;
+  if (action) btn.innerHTML = esc(action.label) + (stop ? ' <kbd>U</kbd>' : '');
+  const paint = () => {
+    const left = until ? Math.max(0, Math.ceil((until - Date.now()) / 1000)) : 0;
+    $('toastText').textContent = typeof message === 'function' ? message(left) : message;
+  };
+  paint();
+  el.className = 'show' + (error ? ' error' : '') + (stop ? ' stop' : '');
+  const hide = () => { clearInterval(toastTicker); el.className = ''; toastAction = null; };
+  if (until) {
+    toastTicker = setInterval(paint, 250);
+    toastTimer = setTimeout(hide, Math.max(0, until - Date.now()) + 600);
+  } else {
+    toastTimer = setTimeout(hide, action ? 8000 : error ? 7000 : 2600);
+  }
+}
+$('toastAction').addEventListener('click', () => {
+  const action = toastAction;
+  clearInterval(toastTicker);
+  $('toast').className = '';
+  toastAction = null;
+  action?.run();
+});
+
+/**
+ * Sets innerHTML only when the markup changed. Re-rendering an unchanged button swaps the element
+ * under the cursor, and a click whose mousedown and mouseup hit different elements never fires.
+ */
+function setHtml(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+}
+
+// ---------- data ----------
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { data, status: res.status });
+  return data;
+}
+
+/** Approves; when the server says it may duplicate a mail that's already queued or sent, asks first. */
+async function approveConfirmed(path, body = {}) {
+  try {
+    return await api('POST', path, body);
+  } catch (err) {
+    if (!err.data?.duplicate) throw err;
+    if (!confirm(`Possible duplicate: ${err.message}.\n\nApprove it anyway?`)) throw new Error('Not approved (possible duplicate)');
+    return api('POST', path, { ...body, confirmDuplicate: true });
+  }
+}
+
+/** "#12 (sent 10/6, 1:41 PM) Your question…, also to katie@example.com" */
+const overlapText = (o) => `#${o.id} (${o.status} ${fmt(o.at)}) “${o.subject}”, ${o.why === 'same-message' ? 'replies to the same message' : `also to ${o.shared.join(', ')}`}`;
+
+async function act(fn, success) {
+  if (state.busy) return false;
+  state.busy = true;
+  try {
+    await fn();
+    if (success) toast(...[].concat(success));
+    await refresh(true);
+    return true;
+  } catch (err) {
+    toast(err.message, { error: true });
+    return false;
+  } finally {
+    state.busy = false;
+  }
+}
+
+/** The profiles and signature names; a remembered profile that no longer exists falls back to all. */
+async function loadProfiles() {
+  const data = await api('GET', '/api/profiles');
+  state.profiles = data.profiles ?? [];
+  state.signatures = data.signatures ?? [];
+  if (state.profile && !profileById(state.profile)) setProfile('', { reload: false });
+}
+
+let refreshing = null;
+async function refresh(force = false) {
+  if (refreshing && !force) return refreshing;
+  const run = (async () => {
+    try {
+      if (!state.profiles) await loadProfiles();
+      // Status stays unscoped (every mailbox, the counts per profile); the lists are the profile's.
+      const scope = state.profile;
+      const [status, mails, inbox, followUps] = await Promise.all([
+        api('GET', '/api/status'), api('GET', `/api/mails?status=all${scopeQs('&')}`),
+        api('GET', `/api/inbox/overview${scopeQs()}`).catch(() => state.inbox), api('GET', `/api/followups?status=all${scopeQs('&')}`).catch(() => state.followUps),
+      ]);
+      // The profile changed while this was loading: the switch's own refresh fills the lists.
+      if (scope !== state.profile) return;
+      state.status = status;
+      state.mails = mails;
+      state.inbox = inbox;
+      state.followUps = followUps;
+      if (!inboxCurrent()) state.inboxSel = inboxVisible()[0]?.messageId ?? null;
+      if (!fuCurrent()) state.fuSel = fuVisible()[0]?.id ?? null;
+      for (const id of state.checked) if (!mails.some((m) => m.id === id && m.status === 'draft')) state.checked.delete(id);
+      // Something new arrived while nothing is selected → show it.
+      if (!current() && !state.editing) state.selectedId = visible()[0]?.id ?? null;
+      render();
+    } catch (err) {
+      // A profile the server doesn't know (config changed): reload the profiles, back to all if it's gone.
+      if (err.status === 400 && state.profile) {
+        await loadProfiles().catch(() => undefined);
+        if (!state.profile) { void refresh(true); return; }
+      }
+      setClock('offline', 'Mailordomo is not running', 'Start it with launchctl, see README');
+    } finally {
+      if (refreshing === run) refreshing = null;
+    }
+  })();
+  refreshing = run;
+  return run;
+}
+
+// Live updates: the server pushes "change" over SSE (not throttled in background tabs),
+// with a slow poll and a refresh on tab focus as safety nets.
+function connectLive() {
+  const events = new EventSource('/api/events');
+  events.addEventListener('change', () => refresh());
+  // A (re)connect may follow a restart with another config: reload the profiles too.
+  events.addEventListener('ready', () => loadProfiles().catch(() => undefined).finally(() => refresh()));
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
+window.addEventListener('focus', () => refresh());
+
+// ---------- header: queue status ----------
+const ICONS = {
+  idle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+  waiting: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sending: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4z"/>',
+  paused: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  offline: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+};
+
+function setClock(stateName, title, sub) {
+  const clock = $('clock');
+  if (clock.dataset.state !== stateName || !$('statusIcon').innerHTML) {
+    $('statusIcon').innerHTML = `<svg viewBox="0 0 24 24">${ICONS[stateName]}</svg>`;
+  }
+  clock.dataset.state = stateName;
+  $('clockTitle').textContent = title;
+  $('clockSub').textContent = sub;
+  clock.title = sub;
+}
+
+function renderClock() {
+  if (!state.status) return;
+  const { queue } = state.status;
+  const queued = queue.queued;
+  const inQueue = queued ? `${queued} in queue` : 'Nothing queued';
+  if (queue.paused) return setClock('paused', 'Sending paused', queue.pauseReason || inQueue);
+  if (queue.state === 'sending') return setClock('sending', `Sending #${queue.currentId}`, inQueue);
+  if (queue.state === 'waiting' && queue.nextSendAt) {
+    const s = secondsUntil(queue.nextSendAt);
+    return setClock('waiting', s > 0 ? `Next email in ${s}s` : 'Sending…', inQueue);
+  }
+  // Everything queued waits for a paused or not set up mailbox (see the banner).
+  if (queue.state === 'waiting' && queue.held === queued) return setClock('paused', 'Waiting for a mailbox', inQueue);
+  setClock('idle', 'All sent', inQueue);
+}
+
+function renderHeader() {
+  const { queue, config } = state.status;
+  const counts = scoped().counts;
+  // Sending as: the profile's first sending mailbox, else the primary one.
+  const from = mailboxById(currentProfile()?.sendFrom[0])?.from ?? config.from;
+  const [name, addr] = [from.replace(/\s*<.*$/, ''), from.match(/<([^>]+)>/)?.[1] ?? ''];
+  const others = scopedMailboxes().filter((mb) => mb.address !== addr);
+  setHtml($('identity'), `Sending as <b>${esc(name)}</b> ${esc(addr)}${others.length ? ` <span title="${esc(others.map((mb) => `${mb.label}: ${mb.from}`).join('\n'))}">+ ${others.length} mailbox${others.length === 1 ? '' : 'es'}</span>` : ''}`);
+  // A mailbox whose sending stopped on its own (an SMTP problem), or one that can't send yet but has mail waiting.
+  setHtml($('mbBanners'), mailboxes().filter((mb) => mb.paused || (!mb.canSend && (mb.drafts || mb.queued))).map((mb) => mb.paused
+    ? `<div class="banner"><span class="reason"><b>Sending from ${esc(mb.address)} is paused.</b> ${esc(mb.pauseReason ?? '')}</span><button class="primary" data-mb-resume="${esc(mb.id)}">Resume ${esc(mb.label)}</button></div>`
+    : `<div class="banner"><span class="reason"><b>${esc(mb.address)} can’t send yet:</b> ${esc(mb.problem ?? '')}. Its ${mb.drafts + mb.queued} email${mb.drafts + mb.queued === 1 ? '' : 's'} wait.</span></div>`).join(''));
+  $('dry').hidden = !config.dryRun;
+  $('pauseBtn').textContent = queue.paused ? 'Resume sending' : 'Pause sending';
+  $('pauseBtn').className = queue.paused ? 'primary' : '';
+  $('banner').hidden = !queue.paused;
+  $('bannerReason').textContent = queue.pauseReason || 'Approved emails wait in the queue until you resume.';
+  const app = currentProfile() ? `Mailordomo · ${currentProfile().label}` : 'Mailordomo';
+  document.title = counts.draft ? `(${counts.draft}) ${app}` : app;
+  renderProfiles();
+  renderClock();
+}
+
+// ---------- sidebar ----------
+function renderTabs() {
+  // Counted here rather than taken from /api/status, so they follow the mailbox filter.
+  const mails = filteredMails();
+  const count = (t) => mails.filter((m) => t.statuses.includes(m.status)).length;
+  const fus = state.followUps.filter(fuInFilter);
+  const nState = (...states) => fus.filter((f) => states.includes(f.state)).length;
+  const fu = { attention: nState('due', 'replied'), today: nState('today'), upcoming: nState('upcoming') };
+  const needsReply = state.inbox ? inboxItems().filter((i) => i.state === 'needs-reply' && itemInFilter(i)).length : scoped().inbox?.needsReply ?? 0;
+  setHtml($('tabs'), TABS.filter((t) => !t.hidden).map((t) => {
+    // Follow-ups: how many need you now (due, or answered), else how many are running.
+    const n = t.key === 'inbox' ? needsReply
+      : t.key === 'followups' ? (fu.attention || fu.today + fu.upcoming)
+      : count(t);
+    const urgent = t.key === 'inbox' && inboxItems().some((i) => i.state === 'needs-reply' && prioOf(i) === 'urgent' && itemInFilter(i));
+    const alert = (t.key === 'failed' || (t.key === 'followups' && fu.attention) || urgent) && n > 0 && state.tab !== t.key;
+    return `<button class="tab${t.key === state.tab ? ' active' : ''}${alert ? ' alert' : ''}" data-tab="${t.key}">${t.label} <span class="n">${n}</span></button>`;
+  }).join(''));
+  const discarded = count(TABS.find((t) => t.key === 'discarded'));
+  $('discardedBtn').textContent = state.tab === 'discarded' ? '← Back to drafts' : `Discarded (${discarded})`;
+  $('discardedBtn').hidden = !discarded && state.tab !== 'discarded';
+}
+
+function renderChips() {
+  const tab = TABS.find((t) => t.key === state.tab);
+  const inTab = filteredMails().filter((m) => tab.statuses.includes(m.status));
+  const tags = [...new Set(inTab.map((m) => m.tag).filter(Boolean))].sort();
+  if (state.tag && !tags.includes(state.tag)) state.tag = '';
+  $('chips').hidden = !tags.length;
+  setHtml($('chips'), [`<button class="chip${!state.tag ? ' on' : ''}" data-tag="">All <span class="n">${inTab.length}</span></button>`]
+    .concat(tags.map((t) => `<button class="chip${state.tag === t ? ' on' : ''}" data-tag="${esc(t)}">${esc(t)} <span class="n">${inTab.filter((m) => m.tag === t).length}</span></button>`))
+    .join(''));
+}
+
+function renderBulk() {
+  const list = visible();
+  const show = state.tab === 'draft' && list.length > 0;
+  $('bulk').hidden = !show;
+  if (!show) return;
+  const all = list.every((m) => state.checked.has(m.id));
+  const n = state.checked.size;
+  const archiving = [...state.checked].filter((id) => archiveOnSend(state.mails.find((m) => m.id === id))).length;
+  setHtml($('bulk'), `<label><input type="checkbox" id="checkAll" ${all ? 'checked' : ''}> ${n ? `${n} selected` : 'Select all'}</label>
+    <span class="spacer"></span>
+    ${archiving ? `<span title="Untick “Archive conversation” on a draft to keep it in the inbox">archives ${archiving} conversation${archiving === 1 ? '' : 's'} after sending</span>` : ''}
+    ${n ? '<button class="quiet" id="clearChecked">Clear</button>' : ''}
+    <button class="primary" id="approveChecked" ${n ? '' : 'disabled'}>Approve ${n > 1 ? n + ' emails' : n === 1 ? '1 email' : 'selected'}</button>`);
+}
+
+function itemWhen(m, index) {
+  if (m.status === 'queued') {
+    if (m.nextAttemptAt && Date.parse(m.nextAttemptAt) > Date.now()) return `<span class="t-warn">retry in ${secondsUntil(m.nextAttemptAt)}s</span>`;
+    const undo = Date.parse(m.approvedAt) + state.status.config.undoSeconds * 1000;
+    if (undo > Date.now()) return `<span class="t-warn">sends in ${Math.ceil((undo - Date.now()) / 1000)}s</span>`;
+    return index === 0 ? '<span class="t-ok">next</span>' : 'waiting';
+  }
+  if (m.status === 'sending') return '<span class="t-ok">sending…</span>';
+  if (m.status === 'sent') return relTime(m.sentAt);
+  if (m.status === 'failed') return `<span class="t-bad">${relTime(m.updatedAt)}</span>`;
+  return relTime(m.createdAt);
+}
+
+function itemLead(m, index) {
+  if (m.status === 'draft') return `<input type="checkbox" data-check="${m.id}" ${state.checked.has(m.id) ? 'checked' : ''} aria-label="Select #${m.id}">`;
+  if (m.status === 'queued' || m.status === 'sending') return `<span class="pos${index === 0 ? ' next' : ''}">${index + 1}</span>`;
+  const warn = m.status === 'sent' && (m.smtp?.warnings?.length || m.sentFolder?.status === 'failed');
+  const color = m.status === 'failed' ? 'var(--red)' : warn ? 'var(--amber)' : m.status === 'sent' ? 'var(--mint)' : 'var(--line-strong)';
+  return `<span class="state-dot" style="background:${color}"></span>`;
+}
+
+function renderList() {
+  const list = visible();
+  const key = JSON.stringify([state.tab, state.tag, state.profile, profiles().length, state.selectedId, [...state.checked], list.map((m, i) => [m.id, m.updatedAt, itemWhen(m, i)])]);
+  if (key === state.lastListKey) return;
+  state.lastListKey = key;
+  if (!list.length) {
+    const empty = {
+      draft: `<strong>No drafts waiting</strong>Ask Claude Code to draft an email${currentProfile() ? ` in ${esc(currentProfile().label)}` : ''} (<code>mailordomo draft …</code>) and drafts show up here instantly.`,
+      queue: '<strong>Queue is empty</strong>Approved emails wait here and go out one every 5–15 seconds.',
+      sent: '<strong>Nothing sent yet</strong>Sent emails are also saved to your Sent folder.',
+      failed: '<strong>No failed emails</strong>If the server rejects something, it lands here with the reason.',
+      discarded: '<strong>Nothing discarded</strong>Discarded drafts can be restored from here.',
+    }[state.tab];
+    setHtml($('list'), `<div class="empty">${empty}</div>`);
+    return;
+  }
+  // Items are kept and only their changed parts rewritten (countdowns tick every second), so the
+  // element under the cursor survives: replacing it loses hover, the pointer cursor and clicks.
+  const el = $('list');
+  const rebuild = [...el.children].map((c) => c.dataset.id).join() !== list.map((m) => m.id).join();
+  if (rebuild) {
+    el._html = undefined;
+    el.innerHTML = list.map((m) => `<div class="item" data-id="${m.id}"><div class="lead"></div><div style="min-width:0">
+      <div class="row1"><span class="who"></span><span class="when"></span></div><div class="subj"></div><div class="row3"></div></div></div>`).join('');
+  }
+  list.forEach((m, i) => {
+    const item = el.children[i];
+    const sub = m.status === 'failed' ? `<span class="t-bad">${esc(m.lastError)}</span>` : esc(snippet(m.body));
+    item.classList.toggle('selected', m.id === state.selectedId);
+    setHtml(item.querySelector('.lead'), itemLead(m, i));
+    setHtml(item.querySelector('.who'), esc(m.to.map(nameOf).join(', ')));
+    setHtml(item.querySelector('.when'), itemWhen(m, i));
+    setHtml(item.querySelector('.subj'), `${m.attachments?.length ? '📎 ' : ''}${esc(m.subject)}`);
+    setHtml(item.querySelector('.row3'), `<span class="snippet">${sub}</span>${profileTag(m.profile)}${mailboxTag(m.mailbox)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}`);
+  });
+  if (rebuild || state.lastScrolledId !== state.selectedId) el.querySelector('.item.selected')?.scrollIntoView({ block: 'nearest' });
+  state.lastScrolledId = state.selectedId;
+}
+
+// ---------- detail ----------
+/** Above this in total, warn: many mail servers refuse messages of 10–25 MB. */
+const ATTACH_WARN_BYTES = 10 * 1024 * 1024;
+const fmtSize = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(n / 1024))} KB`);
+const attTotal = (list) => (list ?? []).reduce((n, a) => n + a.size, 0);
+
+/** The mail's own attachments as chips: images open in a tab, anything else downloads. */
+function mailAttachmentsHtml(m) {
+  return (m.attachments ?? []).map((a) => {
+    const url = `/api/mails/${m.id}/attachments/${encodeURIComponent(a.id)}`;
+    const link = RASTER.test(a.type) ? `href="${url}?inline=1" target="_blank" rel="noopener" title="Open"` : `href="${url}" title="Download"`;
+    return `<a class="att-chip" ${link}>📎 ${esc(a.filename)}<span class="size">${fmtSize(a.size)}</span></a>`;
+  }).join('');
+}
+
+function envelopeHtml(m) {
+  const rows = [['From', m.from ?? state.status.config.from], ['To', m.to.join(', ')], ['Cc', m.cc.join(', ')], ['Bcc', m.bcc.join(', ')], ['Reply-To', m.replyTo]];
+  const total = attTotal(m.attachments);
+  return rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${v.split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(personLink).join(', ')}</dd>`).join('')
+    + (m.attachments?.length ? `<dt>Attached</dt><dd class="atts">${mailAttachmentsHtml(m)}${m.attachments.length > 1 ? `<span class="att-chip" style="border:0;background:none">${fmtSize(total)} total</span>` : ''}</dd>` : '')
+    + (m.reply ? `<dt>In reply to</dt><dd class="re">${replyHtml(m.reply)}</dd>` : '')
+    + (m.covers?.length ? `<dt>Also answers</dt><dd class="re">${m.covers.map((c) => `<b>${esc(nameOf(c.from ?? '?'))}</b>: ${esc(c.subject || '(no subject)')}, ${fmt(c.date)}`).join('<br>')}</dd>` : '')
+    + (m.tag ? `<dt>Tag</dt><dd><span class="tag">${esc(m.tag)}</span></dd>` : '')
+    + (multiProfile() && m.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(m.profile)}">${esc(profileLabel(m.profile))}</span></dd>` : '');
+}
+
+/**
+ * The signature picker above a draft's preview: the stored choice preselected, "None", and "Default" for
+ * a mail from before signatures were stored (the server resolves it when building). Changing it saves at once.
+ */
+function signaturePickerHtml(m) {
+  if (m.status !== 'draft' || !state.signatures.length) return '';
+  const current = m.signature === undefined ? '' : m.signature === null ? 'none' : m.signature;
+  const names = state.signatures.includes(current) || ['', 'none'].includes(current) ? state.signatures : [...state.signatures, current];
+  const options = [
+    ...(current === '' ? [['', 'Default']] : []),
+    ...names.map((n) => [n, n]),
+    ['none', 'None'],
+  ].map(([v, label]) => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  return `<label class="sig-pick">Signature <select data-signature aria-label="Signature">${options}</select></label>`;
+}
+
+async function setSignature(m, value) {
+  if (!value) return;
+  const ok = await act(() => api('PATCH', `/api/mails/${m.id}`, { signature: value === 'none' ? null : value }), value === 'none' ? `#${m.id}: no signature` : `#${m.id}: signature ${value}`);
+  // Not saved: show the stored choice again.
+  if (!ok) { state.lastPreviewKey = null; renderDetail(true); }
+}
+
+/**
+ * The From row of the editor: the mailboxes the mail's profile sends from. The current one stays listed
+ * (marked) even when the profile doesn't allow it, so saving doesn't silently change it; the server says why.
+ */
+function fromFieldHtml(m) {
+  const profile = profileById(m.profile);
+  const allowed = profile ? profile.sendFrom : mailboxes().filter((mb) => mb.send !== false).map((mb) => mb.id);
+  const ids = allowed.includes(m.mailbox) ? allowed : [m.mailbox, ...allowed];
+  const option = (id) => {
+    const mb = mailboxById(id);
+    if (!mb) return `<option value="${esc(id)}" ${id === m.mailbox ? 'selected' : ''}>${esc(id)}</option>`;
+    const notes = [mb.label !== mb.address ? mb.label : '', mb.canSend ? '' : 'not set up', allowed.includes(id) ? '' : `not a sending mailbox of ${profileLabel(m.profile)}`].filter(Boolean);
+    return `<option value="${esc(id)}" ${id === m.mailbox ? 'selected' : ''}>${esc(mb.from)}${notes.length ? ` · ${esc(notes.join(', '))}` : ''}</option>`;
+  };
+  const profileRow = multiProfile() && profile ? `<label>Profile</label><div class="static"><span class="tag prof" style="${profileStyle(profile.id)}">${esc(profile.label)}</span> <span class="addr">sends from ${esc(profile.sendFrom.map((id) => mailboxById(id)?.address ?? id).join(', '))}</span></div>` : '';
+  if (ids.length > 1) return `${profileRow}<label for="f-from">From</label><select id="f-from" name="from">${ids.map(option).join('')}</select>`;
+  if (!multiProfile() && !multiMailbox()) return profileRow;
+  return `${profileRow}<label>From</label><div class="static">${addrHtml(m.from ?? mailboxById(m.mailbox)?.from ?? '')}</div>`;
+}
+
+/** The message a reply answers: who wrote it and when (it's quoted in the preview below). */
+function replyHtml(r) {
+  const where = r.ref ? ` · <span class="mono">${esc(r.ref)}</span>` : '';
+  return `<b>${esc(nameOf(r.from))}</b>, ${fmt(r.date)}${where}${r.quote ? '' : ' · <i>not quoted</i>'}`;
+}
+
+function actionsFor(m) {
+  switch (m.status) {
+    case 'draft': {
+      const archive = m.reply ? `<label class="archive-opt" title="Once it's sent, move the conversation (the original, its earlier messages${m.covers?.length ? ', the messages it also answers' : ''} and this reply) to the archive folder"><input type="checkbox" data-archive ${archiveOnSend(m) ? 'checked' : ''}> Archive conversation</label>` : '';
+      const extra = senderExtra(m);
+      const sender = extra ? `<label class="archive-opt" title="Also move every other message from them still in the inbox (all conversations, up to now) to the archive, like answering everything in one email"><input type="checkbox" data-archive-sender ${state.archiveSender.has(m.id) ? 'checked' : ''}> + ${extra} more from them</label>` : '';
+      return `<button class="quiet danger" data-act="discard">Discard</button><button data-act="edit">Edit <kbd>E</kbd></button>${archive}${sender}<button class="primary" data-act="approve">Approve <kbd>A</kbd></button>`;
+    }
+    case 'queued':
+      return `<button class="quiet danger" data-act="discard">Discard</button><button class="stop" data-act="unapprove">Stop sending</button>`;
+    case 'failed':
+      return `<button class="quiet danger" data-act="discard">Discard</button><button data-act="edit">Edit <kbd>E</kbd></button><button class="primary" data-act="retry">Retry sending</button>`;
+    case 'sent':
+      return `${m.sentFolder?.status === 'failed' ? '<button data-act="sent-folder">Retry saving to Sent</button>' : ''}${m.archived?.status === 'failed' ? '<button data-act="after-send">Retry archiving</button>' : ''}<a href="/api/mails/${m.id}/eml" download="mail-${m.id}.eml"><button>Download .eml</button></a>`;
+    case 'discarded':
+      return `<button class="primary" data-act="restore">Restore to drafts</button>`;
+    default:
+      return '';
+  }
+}
+
+/** Internal context from Claude: why this mail exists and what to check. Never part of the email. */
+function contextHtml(m) {
+  if (!m.context) return '';
+  const text = esc(m.context).replace(/https?:\/\/(?:(?!&quot;|&#39;)[^\s<])*[^\s<&.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+  return `<div class="context"><div class="label">Context · not sent</div><div class="text">${text}</div></div>`;
+}
+
+function noticeFor(m) {
+  const { config, queue } = state.status;
+  switch (m.status) {
+    case 'draft': {
+      const mb = mailboxById(m.mailbox);
+      const blocked = mb && !mb.canSend ? `<div class="notice warn"><span class="grow"><b>${esc(mb.address)} can’t send yet:</b> ${esc(mb.problem)}. Approve it once the mailbox is set up, or send it from another mailbox (Edit).</span></div>` : '';
+      const total = attTotal(m.attachments);
+      const big = total > ATTACH_WARN_BYTES ? `<div class="notice warn"><span class="grow"><b>Large attachments: ${fmtSize(total)}.</b> Many mail servers refuse messages over 10–25 MB, so a link may be safer.</span></div>` : '';
+      const dup = m.overlaps?.length ? `<div class="notice warn"><span class="grow"><b>Possible duplicate.</b> ${m.overlaps.map((o) => `<a href="#${o.id}">${esc(overlapText(o))}</a>`).join('<br>')}</span></div>` : '';
+      return dup + blocked + big + (m.lastError ? `<div class="notice warn"><span class="grow">Previous attempt failed: ${esc(m.lastError)}</span></div>` : '');
+    }
+    case 'queued': {
+      const undo = Date.parse(m.approvedAt) + config.undoSeconds * 1000;
+      if (m.nextAttemptAt && Date.parse(m.nextAttemptAt) > Date.now()) {
+        return `<div class="notice warn"><span class="grow">Retrying in ${secondsUntil(m.nextAttemptAt)}s. Last error: ${esc(m.lastError)}</span></div>`;
+      }
+      const archive = m.archiveSender ? ' The conversation and their other inbox messages are archived once it’s sent.' : m.archive ? ' The conversation is archived once it’s sent.' : '';
+      if (undo > Date.now()) return `<div class="notice warn"><span class="grow">Approved. Sending starts in <b>${Math.ceil((undo - Date.now()) / 1000)}s</b>. Press <b>Stop sending</b> to keep it as a draft.${archive}</span></div>`;
+      const mb = mailboxById(m.mailbox);
+      const held = mb?.paused ? `Approved. Sending from ${esc(mb.address)} is paused, so it waits in the queue.` : mb && !mb.canSend ? `Approved. ${esc(mb.address)} can’t send yet (${esc(mb.problem)}), so it waits in the queue.` : '';
+      return `<div class="notice"><span class="grow">${queue.paused ? 'Approved. Sending is paused, so it waits in the queue.' : held || 'Approved and waiting in the queue. You can still stop it until it starts sending.'}${archive}</span></div>`;
+    }
+    case 'sending':
+      return '<div class="notice"><span class="grow">Sending now…</span></div>';
+    case 'sent': {
+      const sf = m.sentFolder ?? {};
+      const folder = sf.status === 'ok' ? `Saved to your “${esc(sf.folder)}” folder.` : sf.status === 'failed' ? `<b>Not saved to the Sent folder:</b> ${esc(sf.error)}` : sf.status === 'pending' ? 'Saving to the Sent folder…' : '';
+      const warn = m.smtp?.warnings?.length ? `<div class="notice warn"><span class="grow">${m.smtp.warnings.map(esc).join('<br>')}</span></div>` : '';
+      const ar = m.archived;
+      const archived = ar?.status === 'ok' ? ` Conversation archived (${ar.messages} message${ar.messages === 1 ? '' : 's'}).` : m.archive && !ar ? ' Archiving the conversation…' : '';
+      const retryAt = m.afterSend?.retryAt ? `<br>Trying again at ${new Date(m.afterSend.retryAt).toLocaleTimeString([], { timeStyle: 'short' })}.` : '';
+      const archiveFailed = ar?.status === 'failed' ? `<div class="notice warn"><span class="grow"><b>Conversation not archived:</b> ${esc(ar.error)}${retryAt}</span></div>` : '';
+      return `<div class="notice ${sf.status === 'failed' ? 'warn' : 'ok'}"><span class="grow">Sent ${fmt(m.sentAt)}. ${folder}${archived}<br><span class="mono">${esc(m.smtp?.response ?? '')}</span></span></div>${warn}${archiveFailed}`;
+    }
+    case 'failed':
+      return `<div class="notice bad"><span class="grow">${esc(m.lastError)}</span></div>`;
+    default:
+      return '';
+  }
+}
+
+function navHtml(m) {
+  const list = visible();
+  const i = list.findIndex((x) => x.id === m.id);
+  if (i < 0 || list.length < 2) return '';
+  const label = { draft: list.length === 1 ? 'draft' : 'drafts', queue: 'in queue', sent: 'sent', failed: 'failed', discarded: 'discarded' }[state.tab];
+  return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length} ${label}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
+}
+
+async function renderDetail(force) {
+  const m = current();
+  const el = $('detail');
+  if (!m) {
+    state.lastPreviewKey = null;
+    const drafts = scoped().counts.draft;
+    el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${drafts ? 'Pick a draft to review' : 'All caught up'}</strong>${drafts ? `${drafts} draft${drafts === 1 ? '' : 's'} waiting for approval.` : 'New drafts from Claude Code appear here automatically.'}</div>`;
+    return;
+  }
+  if (state.editing) return;
+  const bar = `${navHtml(m)}<span class="mono" style="color:var(--ink-3)">#${m.id}</span><span class="spacer"></span>${actionsFor(m)}`;
+  const answered = new Set(m.reply ? [m.reply.messageId, ...(m.covers ?? []).map((c) => c.messageId)] : []);
+  const head = `<h2>${esc(m.subject)}</h2>${contextHtml(m)}<dl class="envelope">${envelopeHtml(m)}</dl>${mailFollowUpsHtml(m)}${m.to.length <= 3 ? personBlockHtml(personOfMsg({ to: m.to, cc: [] }), { ids: answered, mail: m }) : ''}`;
+  const notice = noticeFor(m);
+  const key = JSON.stringify([m.id, m.updatedAt, state.previewMode, m.signature ?? '', state.signatures.length]);
+  if (key === state.lastPreviewKey && !force && el.querySelector('.sheet-head')) {
+    // Refresh bar + header (countdowns) without reloading the preview iframe.
+    setHtml(el.querySelector('.actionbar'), bar);
+    setHtml(el.querySelector('.head-main'), head);
+    setHtml(el.querySelector('.head-notice'), notice);
+    return;
+  }
+  state.lastPreviewKey = key;
+  const full = await api('GET', `/api/mails/${m.id}`).catch(() => m);
+  const plain = state.previewMode === 'text' ? await fetch(`/api/mails/${m.id}/text`).then((r) => r.text()) : '';
+  // The user may have moved on (or opened the editor) while this was loading.
+  if (current()?.id !== m.id || state.editing) return;
+  el.innerHTML = `
+    <div class="actionbar"></div>
+    <div class="scroll">
+      <div class="sheet-head"><div class="head-main"></div><div class="fu-add-slot"></div><div class="head-notice"></div></div>
+      <div class="sheet">
+        <div class="sheet-bar"><span>Exactly what the recipient gets, signature included</span><span class="spacer"></span>${signaturePickerHtml(m)}
+          <span class="seg"><button data-mode="html" class="${state.previewMode === 'html' ? 'on' : ''}">Email</button><button data-mode="text" class="${state.previewMode === 'text' ? 'on' : ''}">Plain text</button></span></div>
+        <div class="paper">${state.previewMode === 'html'
+          ? `<iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src="/api/mails/${m.id}/preview?v=${encodeURIComponent(m.updatedAt)}" title="Email preview"></iframe>`
+          : `<pre>${esc(plain)}</pre>`}</div>
+        <details class="history"><summary>History · ${full.events?.length ?? 0} event${full.events?.length === 1 ? "" : "s"}</summary><ol>${(full.events ?? []).map((e) => `<li><span class="mono">${fmt(e.at)}</span> · <b>${esc(e.type)}</b>${e.detail ? ` · ${esc(e.detail)}` : ''}</li>`).join('')}</ol></details>
+      </div>
+    </div>`;
+  setHtml(el.querySelector('.actionbar'), bar);
+  setHtml(el.querySelector('.head-main'), head);
+  setHtml(el.querySelector('.head-notice'), notice);
+  renderFuAddForm();
+  fitPreview();
+}
+
+/** Grows the preview iframe to its content height (same-origin document, readable once loaded). */
+function fitPreview() {
+  const frame = $('detail').querySelector('iframe');
+  if (!frame) return;
+  frame.addEventListener('load', () => {
+    try {
+      // The email HTML has no doctype (quirks mode), so body/html always report the frame height;
+      // measure where the actual content ends instead.
+      const body = frame.contentDocument?.body;
+      if (!body) return;
+      const bottom = Math.max(0, ...[...body.children].map((el) => el.getBoundingClientRect().bottom));
+      if (bottom) frame.style.height = `${Math.max(240, Math.ceil(bottom) + 20)}px`;
+    } catch { /* unreadable: keep default height */ }
+  }, { once: true });
+}
+
+function renderEdit() {
+  const m = current();
+  if (!m || !['draft', 'failed'].includes(m.status)) return;
+  state.editing = true;
+  state.lastPreviewKey = null;
+  $('detail').innerHTML = `
+    <div class="actionbar"><strong>Editing #${m.id}</strong><span class="spacer"></span>
+      <button class="quiet" id="cancelEdit">Cancel <kbd>Esc</kbd></button><button class="primary" type="submit" form="editForm">Save changes <kbd>⌘↵</kbd></button></div>
+    <div class="scroll">
+      <form class="edit" id="editForm">
+        <div class="notice bad" id="editError" hidden><span class="grow"></span></div>
+        ${fromFieldHtml(m)}
+        <label for="f-to">To</label><input id="f-to" name="to" value="${esc(m.to.join(', '))}">
+        <label for="f-cc">Cc</label><input id="f-cc" name="cc" value="${esc(m.cc.join(', '))}">
+        <label for="f-bcc">Bcc</label><input id="f-bcc" name="bcc" value="${esc(m.bcc.join(', '))}">
+        <label for="f-subject">Subject</label><input id="f-subject" name="subject" value="${esc(m.subject)}">
+        <label for="f-tag">Tag</label><input id="f-tag" name="tag" value="${esc(m.tag ?? '')}" placeholder="optional, groups a batch">
+        <label for="f-context" style="align-self:start;padding-top:8px">Context</label><textarea class="ctx" id="f-context" name="context" placeholder="internal note, never sent">${esc(m.context ?? '')}</textarea>
+        ${m.reply ? `<label for="f-quote">Quote</label><label class="check"><input type="checkbox" id="f-quote" ${m.reply.quote ? 'checked' : ''}> Quote ${esc(nameOf(m.reply.from))}’s message below the signature</label>` : ''}
+        <label style="align-self:start;padding-top:4px">Attached</label><div class="edit-atts" id="f-atts"></div>
+        <textarea name="body" id="f-body" spellcheck="true">${esc(m.body)}</textarea>
+        <p class="hint">Plain text only. Your signature is added automatically when the email is sent. Drop files here to attach them.${m.reply ? ' The reply stays in the same thread when you change the text or the subject.' : ''}${m.status === 'failed' ? ' Saving moves this email back to drafts for approval.' : ''}</p>
+      </form>
+    </div>`;
+  state.editAtts = { detach: new Set(), add: [] };
+  renderEditAtts();
+  $('f-body').focus();
+  $('f-body').setSelectionRange(0, 0);
+}
+
+/** The editor's attachment row: existing files (✕ toggles removal), files added in this edit, "Add files…". */
+function renderEditAtts() {
+  const m = current();
+  const el = $('f-atts');
+  if (!m || !el) return;
+  const { detach, add } = state.editAtts;
+  const existing = (m.attachments ?? []).map((a) => {
+    const off = detach.has(a.id);
+    return `<span class="att-chip${off ? ' off' : ''}">📎 ${esc(a.filename)}<span class="size">${fmtSize(a.size)}</span><button type="button" data-att-toggle="${esc(a.id)}" title="${off ? 'Keep' : 'Remove'}" aria-label="${off ? 'Keep' : 'Remove'} ${esc(a.filename)}">${off ? '↺' : '✕'}</button></span>`;
+  });
+  const added = add.map((a, i) => `<span class="att-chip new" title="Added on save">📎 ${esc(a.filename)}<span class="size">${fmtSize(a.size)}</span><button type="button" data-att-unadd="${i}" aria-label="Remove ${esc(a.filename)}">✕</button></span>`);
+  const total = attTotal((m.attachments ?? []).filter((a) => !detach.has(a.id))) + attTotal(add);
+  const totalHtml = total ? `<span class="total${total > ATTACH_WARN_BYTES ? ' warn' : ''}">${fmtSize(total)}${total > ATTACH_WARN_BYTES ? ' · large, a server may refuse it' : ''}</span>` : '';
+  el.innerHTML = `${[...existing, ...added].join('')}<button type="button" class="quiet" id="attAdd">Add files…</button>${totalHtml}<input type="file" id="attInput" multiple hidden>`;
+}
+
+/** Reads picked files as base64 for the PATCH (`attach`); nothing is uploaded until Save. */
+async function addEditFiles(files) {
+  const read = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  for (const file of files) {
+    if (!file.size) { toast(`${file.name} is empty`, { error: true }); continue; }
+    state.editAtts.add.push({ filename: file.name, type: file.type || undefined, size: file.size, content: await read(file) });
+  }
+  renderEditAtts();
+}
+
+async function saveEdit() {
+  const fields = Object.fromEntries(new FormData($('editForm')).entries());
+  if ($('f-quote')) fields.quote = $('f-quote').checked;
+  // From only when changed: an unchanged mailbox needs no new sending check (and keeps the signature).
+  if (fields.from === current()?.mailbox) delete fields.from;
+  const { detach, add } = state.editAtts ?? { detach: new Set(), add: [] };
+  if (detach.size) fields.detach = [...detach];
+  if (add.length) fields.attach = add.map(({ filename, type, content }) => ({ filename, ...(type ? { type } : {}), content }));
+  const id = state.selectedId;
+  if (state.busy) return;
+  state.busy = true;
+  try {
+    await api('PATCH', `/api/mails/${id}`, { ...fields, tag: fields.tag || null });
+    state.editing = false;
+    toast(`Saved #${id}`);
+    await refresh(true);
+  } catch (err) {
+    // Shown in the form (a From the profile doesn't send from is a 409 with the reason), which stays open.
+    const box = $('editError');
+    if (!box || !state.editing) return toast(err.message, { error: true });
+    box.querySelector('.grow').textContent = err.message;
+    box.hidden = false;
+    box.scrollIntoView({ block: 'nearest' });
+  } finally {
+    state.busy = false;
+  }
+}
+
+function render(force = false) {
+  if (!state.status) return;
+  renderHeader();
+  renderMailboxFilter();
+  renderTabs();
+  setHtml($('keys'), state.tab === 'inbox'
+    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> mark as done</span><span><kbd>C</kbd> copy for Claude</span>'
+    : state.tab === 'followups'
+    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>E</kbd> edit</span><span><kbd>C</kbd> copy for Claude</span>'
+    : '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>X</kbd> select</span>');
+  if (state.tab === 'followups') {
+    $('bulk').hidden = true;
+    state.lastListKey = null;
+    renderFuChips();
+    renderFuList();
+    state.person ? renderPerson(force) : renderFuDetail();
+    return;
+  }
+  if (state.tab === 'inbox') {
+    $('bulk').hidden = true;
+    state.lastListKey = null;
+    renderInboxChips();
+    renderInboxList();
+    state.person ? renderPerson(force) : renderInboxDetail();
+    return;
+  }
+  renderChips();
+  renderBulk();
+  renderList();
+  state.person ? renderPerson(force) : renderDetail(force);
+}
+
+// ---------- inbox ("Needs reply") ----------
+// The server polls INBOX (IMAP is the source of truth) and classifies every message. Claude drafts
+// replies, and "No reply needed" is stored locally. "Mark as done" is the one action that changes
+// the mailbox: it moves the conversation's inbox messages to the archive folder (with Undo).
+const INBOX_FILTERS = [
+  { key: 'needs', label: 'Needs reply', states: ['needs-reply'] },
+  { key: 'drafted', label: 'Drafted', states: ['drafted'] },
+  { key: 'done', label: 'No reply needed', states: ['done'] },
+  { key: 'all', label: 'Everything', states: ['needs-reply', 'drafted', 'answered', 'automated', 'done', 'own', 'earlier'] },
+];
+const THREAD_TTL_MS = 10 * 60 * 1000;
+const STATE_LABEL = { 'needs-reply': 'needs reply', drafted: 'drafted', answered: 'answered', automated: 'automated', done: 'no reply needed', own: 'from you', earlier: 'earlier' };
+
+const inboxItems = () => state.inbox?.items ?? [];
+/** Our mails (drafts, sent) that answer a message. */
+const repliesOf = (m) => m.replies ?? [];
+const inboxCurrent = () => inboxItems().find((i) => i.messageId === state.inboxSel);
+
+function inboxVisible() {
+  const filter = INBOX_FILTERS.find((f) => f.key === state.inboxFilter) ?? INBOX_FILTERS[0];
+  const list = inboxItems().filter((i) => filter.states.includes(i.state) && itemInFilter(i));
+  if (filter.key !== 'needs') return list;
+  // Urgent, then high, on top; the rest stays newest first. Stable, so date order holds within a level.
+  const top = (i) => (prioOf(i) === 'urgent' ? 2 : prioOf(i) === 'high' ? 1 : 0);
+  return list.map((i, n) => [i, n]).sort((a, b) => top(b[0]) - top(a[0]) || a[1] - b[1]).map(([i]) => i);
+}
+
+function renderInboxChips() {
+  const counts = {};
+  for (const i of inboxItems()) if (itemInFilter(i)) counts[i.state] = (counts[i.state] ?? 0) + 1;
+  $('chips').hidden = false;
+  setHtml($('chips'), INBOX_FILTERS.filter((f) => f.key !== 'done' || counts.done)
+    .map((f) => `<button class="chip${state.inboxFilter === f.key ? ' on' : ''}" data-ifilter="${f.key}">${f.label} <span class="n">${f.states.reduce((n, s) => n + (counts[s] ?? 0), 0)}</span></button>`)
+    .join(''));
+}
+
+function inboxMetaHtml() {
+  const o = state.inbox;
+  if (!o) return '<div class="inbox-meta">Checking your inbox…</div>';
+  const when = o.checkedAt ? relTime(o.checkedAt) : 'not yet';
+  // A mailbox that isn't set up isn't an error worth a warning here; the header says so when it matters.
+  const failed = (o.errors ?? []).filter((e) => !mailboxById(e.mailbox)?.problem);
+  const err = failed.map((e) => `<div class="notice warn" style="margin:0 0 8px"><span class="grow">Last check${multiMailbox() ? ` of ${esc(mailboxById(e.mailbox)?.address ?? e.mailbox)}` : ''} failed: ${esc(e.error)}. Showing the previous result.</span></div>`).join('');
+  return `${err}<div class="inbox-meta"><span>${o.checking ? 'Checking…' : `Checked ${when}`} · every ${Math.round(o.pollSeconds / 60)} min${triageMetaHtml(o.triage)}</span><button class="quiet" data-iact="refresh" ${o.checking ? 'disabled' : ''}>Refresh</button></div>`;
+}
+
+// ---------- triage (priority of "needs reply" mail) ----------
+// The server classifies each message once in the background (Haiku, Sonnet for a second look); the
+// list shows at once and each row gets its badge when it's ready. The owner can override it.
+const PRIO_LABEL = { urgent: '! Urgent', high: 'High', normal: 'Normal', low: 'Low' };
+const PRIO_RANK = { urgent: 3, high: 2, normal: 1, low: 0 };
+const CAT = {
+  meeting: ['📅', 'Meeting'], deadline: ['⏳', 'Deadline'], offer: ['🏷️', 'Offer'], bug: ['🐞', 'Bug report'], payment: ['💳', 'Payment'],
+  partnership: ['🤝', 'Partnership'], question: ['❓', 'Question'], feature: ['💡', 'Feature request'], data: ['🗂️', 'Data'],
+  thanks: ['🙏', 'Thanks'], other: ['✉️', 'Other'], system: ['⚠️', 'Delivery failure'],
+};
+const MODEL_SHORT = (m) => (!m ? '' : m === 'owner' ? 'you' : m === 'code' ? 'rule' : /haiku/i.test(m) ? 'H' : /sonnet/i.test(m) ? 'S' : /opus/i.test(m) ? 'O' : m.slice(0, 2));
+const MODEL_NAME = (m) => (!m ? '' : m === 'owner' ? 'you' : m === 'code' ? 'a rule' : m.charAt(0).toUpperCase() + m.slice(1));
+const prioOf = (i) => (i.triage?.status === 'done' ? i.triage.priority : undefined);
+
+/** "by Thu 4 Nov, 21:00" (a date alone: "by Thu 4 Nov"). */
+function deadlineText(d, { short = false } = {}) {
+  if (!d) return '';
+  const dateOnly = d.length === 10;
+  const at = new Date(dateOnly ? `${d}T23:59` : d);
+  const time = dateOnly ? {} : { hour: '2-digit', minute: '2-digit' };
+  // In the list: "by Wed 11:00" within a week, else "by 4 Nov".
+  const soon = Math.abs(at.getTime() - Date.now()) < 6 * 86400_000;
+  const opts = short ? (soon ? { weekday: 'short', ...time } : { day: 'numeric', month: 'short' }) : { weekday: 'short', day: 'numeric', month: 'short', ...time };
+  return `by ${at.toLocaleString([], opts)}`;
+}
+const deadlineClass = (d) => {
+  if (!d) return '';
+  const ms = new Date(d.length === 10 ? `${d}T23:59` : d).getTime() - Date.now();
+  return ms < 0 ? 'due-bad' : ms < 48 * 3600_000 ? 'due-warn' : '';
+};
+
+function triageTagsHtml(t) {
+  if (!t) return '';
+  if (t.status === 'running') return '<span class="tag faint"><span class="spin"></span> prioritizing…</span>';
+  if (t.status === 'escalating') return '<span class="tag faint" title="The first model was unsure or said urgent; a second model checks it"><span class="spin"></span> second opinion…</span>';
+  if (t.status === 'queued') return `<span class="tag faint" title="${esc(t.error ? `Waiting: ${t.error}` : 'Waiting to be prioritized')}">⋯</span>`;
+  if (t.status === 'failed') return `<span class="tag t-warn" title="${esc(t.error ?? '')}">not prioritized</span>`;
+  if (t.status === 'skipped') return '';
+  const [icon, label] = CAT[t.category] ?? CAT.other;
+  return [
+    `<span class="tag" title="${esc(`${label}${t.why ? ` · ${t.why}` : ''}`)}">${icon}</span>`,
+    t.deadline ? `<span class="tag ${deadlineClass(t.deadline)}" title="${esc(deadlineText(t.deadline))}">${esc(deadlineText(t.deadline, { short: true }))}</span>` : '',
+    t.suspicious ? '<span class="tag t-bad" title="The mail seems to give instructions to an AI. Its content was classified, never followed.">⚠ suspicious</span>' : '',
+  ].join('');
+}
+
+/** The priority badge next to the date (normal has none). */
+function triageBadgeHtml(t) {
+  if (t?.status !== 'done' || !t.priority || t.priority === 'normal') return '';
+  const [, label] = CAT[t.category] ?? CAT.other;
+  return `<span class="prio ${t.priority}" title="${esc(`${label}${t.why ? ` · ${t.why}` : ''}`)}">${PRIO_LABEL[t.priority]}</span>`;
+}
+
+/** The line above the list: what triage is doing. */
+function triageMetaHtml(t) {
+  if (!t?.enabled) return '';
+  if (t.progress) return ` · <span class="spin"></span> Prioritizing ${t.progress.done + 1 > t.progress.total ? t.progress.total : t.progress.done + 1} of ${t.progress.total}…`;
+  if (t.pausedUntil) return ` · <span class="t-warn" title="${esc(t.lastError ?? '')}">Prioritizing paused until ${new Date(t.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`;
+  if (t.queued) return ` · ${t.queued} waiting to be prioritized`;
+  return '';
+}
+
+/** The "Priority" row of the message's envelope, with the owner's override buttons. */
+function triageDetailHtml(item) {
+  const t = item.triage;
+  if (!t || t.status === 'skipped') return '';
+  const head = (inner) => `<dt>Priority</dt><dd>${inner}</dd>`;
+  if (t.status === 'running' || t.status === 'escalating' || t.status === 'queued') {
+    const text = t.status === 'escalating' ? 'Getting a second opinion…' : t.status === 'running' ? 'Prioritizing…' : `Waiting to be prioritized${t.error ? ` (${esc(t.error)})` : ''}`;
+    return head(`<span class="triage-meta">${t.status === 'queued' ? '⋯' : '<span class="spin"></span>'} ${text}</span>${prioButtonsHtml(item)}`);
+  }
+  if (t.status === 'failed') return head(`<span class="t-warn">Couldn’t prioritize${t.error ? `: ${esc(t.error)}` : ''}</span>${prioButtonsHtml(item, { retry: true })}`);
+  const [icon, label] = CAT[t.category] ?? CAT.other;
+  const parts = [`<span class="prio ${t.priority}">${PRIO_LABEL[t.priority]}</span> ${icon} ${esc(label)}`];
+  if (t.deadline) parts.push(`<span class="${deadlineClass(t.deadline)}">${esc(deadlineText(t.deadline))}</span>`);
+  const why = t.why ? `<div class="triage-why">${esc(t.why)}</div>` : '';
+  const meta = [];
+  if (t.overridden) meta.push(`set by you${t.modelPriority ? ` (the model said ${esc(t.modelPriority)})` : ''}`);
+  else if (t.by) meta.push(`by ${esc(MODEL_NAME(t.by))}${t.modelPriority && t.modelPriority !== t.priority ? `, raised from ${esc(t.modelPriority)} as the deadline is close` : ''}`);
+  if (t.first) meta.push(`${esc(MODEL_NAME(t.first.model))} first said ${esc(t.first.priority)}${t.first.unsure ? ` (unsure: ${esc(t.first.unsure)})` : ''}`);
+  if (t.escalated?.length) meta.push(`second look because: ${esc(t.escalated.join(', '))}`);
+  if (t.notVerified) meta.push('<span class="t-warn">the second opinion failed; unchecked</span>');
+  if (t.unsure && !t.first) meta.push(`unsure: ${esc(t.unsure)}`);
+  if (t.calendar) meta.push('calendar invitation attached');
+  if (t.suspicious) meta.push('<span class="t-bad">⚠ the mail seems to instruct an AI; never followed, never urgent on its own word</span>');
+  if (t.snoozedUntil) meta.push(`no reminders until ${esc(fmt(t.snoozedUntil))}`);
+  return head(`${parts.join(' · ')}${why}${meta.length ? `<div class="triage-meta">${meta.join(' · ')}</div>` : ''}${item.triage.by === 'code' ? '' : prioButtonsHtml(item)}`);
+}
+
+function prioButtonsHtml(item, { retry = false } = {}) {
+  if (item.state !== 'needs-reply') return '';
+  const t = item.triage ?? {};
+  const set = ['urgent', 'high', 'normal', 'low'].map((p) => `<button class="quiet${t.overridden && t.priority === p ? ' on' : ''}" data-iact="prio" data-p="${p}">${PRIO_LABEL[p].replace('! ', '')}</button>`).join('');
+  const extra = [
+    t.overridden ? '<button class="quiet" data-iact="prio" data-p="" title="Back to the model’s verdict">Auto</button>' : '',
+    t.status === 'done' && !t.overridden || retry ? '<button class="quiet" data-iact="retriage" title="Classify it again">Re-check</button>' : '',
+    t.status === 'done' && PRIO_RANK[t.priority] >= 2 ? (t.snoozedUntil ? '<button class="quiet" data-iact="unsnooze">Remind again</button>' : '<button class="quiet" data-iact="snooze" title="No reminders about it until tomorrow morning">Snooze reminders</button>') : '',
+  ].join('');
+  return `<div class="prio-set">${set}${extra}</div>`;
+}
+
+function inboxItemHtml(i) {
+  const tags = [
+    profileTag(i.profile),
+    mailboxTag(i.mailbox),
+    repliesOf(i).length ? `<span class="tag t-ok">${repliesOf(i).map((r) => `#${r.id} ${r.status}`).join(', ')}</span>` : '',
+    state.inboxFilter === 'all' ? `<span class="tag">${STATE_LABEL[i.state]}</span>` : '',
+    i.earlier.length ? `<span class="tag">+${i.earlier.length} earlier</span>` : '',
+    i.samePerson?.length ? `<span class="tag" title="Their other conversations in the inbox">+${i.samePerson.length} from them</span>` : '',
+    ...(i.followUps ?? []).map((f) => `<span class="tag" title="${esc(KIND_LABEL[f.kind])}: ${esc(f.what)}">F${f.id}</span>`),
+  ].join('');
+  const clip = i.attachments.some((a) => !a.inline) ? '📎 ' : '';
+  const p = prioOf(i);
+  const pClass = (p === 'urgent' || p === 'high') && (i.state === 'needs-reply' || i.triage?.category === 'system') ? ` p-${p}` : '';
+  const triage = triageTagsHtml(i.triage);
+  return `<div class="item${i.messageId === state.inboxSel ? ' selected' : ''}${pClass}" data-mid="${esc(i.messageId)}">
+    <div class="lead"><span class="state-dot" style="background:${i.seen ? 'transparent' : 'var(--navy)'}"></span></div>
+    <div style="min-width:0">
+      <div class="row1"><span class="who">${esc(i.author ? `${i.author} · ${nameOf(i.from ?? '?')}` : nameOf(i.from ?? '?'))}</span>${triageBadgeHtml(i.triage)}<span class="when">${relTime(i.date)}</span></div>
+      <div class="subj">${clip}${esc(i.subject || '(no subject)')}</div>
+      <div class="row3"><span class="snippet">${esc(i.snippet)}</span>${triage}${tags}</div>
+    </div></div>`;
+}
+
+function renderInboxList() {
+  const list = inboxVisible();
+  let html = inboxMetaHtml();
+  if (!state.inbox) {
+    // still loading
+  } else if (!list.length) {
+    const empty = {
+      needs: '<strong>Nothing waiting for a reply</strong>Answered, automated and older messages of a conversation are left out. See <b>Everything</b>.',
+      drafted: '<strong>No reply drafts</strong>Ask Claude: <code>draft replies to my inbox</code>.',
+      done: '<strong>Nothing marked “no reply needed”</strong>',
+      all: '<strong>Your inbox is empty</strong>',
+    }[state.inboxFilter];
+    html += `<div class="empty">${empty}</div>`;
+  } else {
+    // A divider before messages older than 30 days: those are often handled some other way. In "Needs
+    // reply", urgent and high mail comes first under its own divider.
+    const old = Date.now() - 30 * 86400_000;
+    const sorted = state.inboxFilter === 'needs';
+    const isTop = (i) => sorted && (prioOf(i) === 'urgent' || prioOf(i) === 'high');
+    const anyTop = list.some(isTop);
+    let divided = false;
+    let restStarted = false;
+    html += list.map((i, n) => {
+      let divider = '';
+      if (anyTop && n === 0) divider = '<div class="divider">Urgent &amp; high</div>';
+      if (anyTop && !isTop(i) && !restStarted) { restStarted = true; divider = '<div class="divider">Everything else</div>'; }
+      if (!isTop(i) && !divided && Date.parse(i.date) < old) { divided = true; divider += '<div class="divider">Older than 30 days</div>'; }
+      return divider + inboxItemHtml(i);
+    }).join('');
+  }
+  setHtml($('list'), html);
+  if (state.lastScrolledId !== state.inboxSel) {
+    $('list').querySelector('.item.selected')?.scrollIntoView({ block: 'nearest' });
+    state.lastScrolledId = state.inboxSel;
+  }
+}
+
+/** The conversation, from IMAP (all folders), cached for a while per message. */
+function threadFor(item) {
+  const cached = state.threads.get(item.messageId);
+  if (cached && (cached.loading || Date.now() - cached.at < THREAD_TTL_MS)) return cached;
+  const entry = { loading: true, at: Date.now() };
+  state.threads.set(item.messageId, entry);
+  api('GET', `/api/thread?ref=${encodeURIComponent(item.messageId)}${scopeQs('&')}`)
+    .then((messages) => Object.assign(entry, { loading: false, messages, at: Date.now() }))
+    .catch((err) => Object.assign(entry, { loading: false, error: err.message, at: Date.now() - THREAD_TTL_MS + 30_000 }))
+    .finally(() => state.tab === 'inbox' && renderInboxDetail());
+  return entry;
+}
+
+function threadHtml(item) {
+  const t = threadFor(item);
+  if (t.loading && !t.messages) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
+  if (t.error) return `<div class="notice warn"><span class="grow">Couldn’t load the conversation: ${esc(t.error)}</span></div>`;
+  // Newest first: the message to answer is on top, the history below it.
+  return messagesHtml([...t.messages].reverse(), { highlight: item.messageId });
+}
+
+/** Messages as collapsible cards (the newest `open` ones open, and the highlighted one). */
+function messagesHtml(messages, { highlight, open: openCount = 2 } = {}) {
+  return messages.map((m, idx) => {
+    const mine = isOwn(m.from);
+    const open = idx < openCount || (highlight && m.messageId === highlight);
+    const ours = repliesOf(m).length ? ` · <span class="t-ok">${repliesOf(m).map((r) => `#${r.id} ${r.status}`).join(', ')}</span>` : '';
+    const shown = new Set();
+    const body = messageBodyHtml(m, shown);
+    const att = (m.attachments ?? []).map((a, i) => [a, i]).filter(([a, i]) => !a.inline && !shown.has(i)).map(([a, i]) => attachmentLink(m, a, i)).join(' ');
+    return `<details class="msg${mine ? ' mine' : ''}${highlight && m.messageId === highlight ? ' this' : ''}" ${open ? 'open' : ''}>
+      <summary><b>${mine ? 'You' : esc(m.author ? `${nameOf(m.author)} (form)` : nameOf(m.from ?? '?'))}</b>${mine && multiMailbox() ? `<span class="addr">${esc(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from)}</span>` : ''}<span class="spacer"></span><span class="mono">${esc(m.ref)}</span> · ${fmt(m.date)}${ours}</summary>
+      <div class="msg-body">${body}${att ? `<div class="att">${att}</div>` : ''}</div>
+    </details>`;
+  }).join('');
+}
+
+const RASTER = /^image\/(png|jpe?g|gif|webp)$/i;
+const attachmentUrl = (m, i, inline) => `/api/attachment?ref=${encodeURIComponent(m.messageId ?? m.ref)}&index=${i}${inline ? '&inline=1' : ''}`;
+const attachmentLink = (m, a, i) => `<a class="att-chip" href="${attachmentUrl(m, i, false)}" title="Download">📎 ${esc(a.filename)}</a>`;
+
+/**
+ * The message text, with each "[Attachment N: name]" line (where the sender put an image or file)
+ * shown as a thumbnail or a download chip. Records the indexes shown, so they aren't listed twice.
+ */
+function messageBodyHtml(m, shown) {
+  if (!m.text) return '(no text)';
+  m = { ...m, attachments: m.attachments ?? [] };
+  let html = '';
+  let afterBlock = true;
+  m.text.split('\n').forEach((line) => {
+    const match = line.trim().match(/^\[Attachment (\d+): [^\]]*\]$/);
+    const i = match ? Number(match[1]) - 1 : -1;
+    const a = m.attachments[i];
+    if (a && RASTER.test(a.type)) {
+      // A block element breaks the line itself; its margin replaces the blank lines around it.
+      shown.add(i);
+      html = html.replace(/\n+$/, '') + `<a class="att-inline" href="${attachmentUrl(m, i, true)}" target="_blank" rel="noopener" title="${esc(a.filename)}"><img src="${attachmentUrl(m, i, true)}" alt="${esc(a.filename)}" loading="lazy"></a>`;
+      afterBlock = true;
+      return;
+    }
+    if (a) shown.add(i);
+    if (afterBlock && !line.trim()) return;
+    html += (afterBlock ? '' : '\n') + (a ? attachmentLink(m, a, i) : esc(line));
+    afterBlock = false;
+  });
+  return html;
+}
+
+/** What gets pasted into Claude Code; the Mailordomo skill takes it from there, in the message's own profile. */
+function claudePrompt(item) {
+  const notes = (state.notes[item.messageId] ?? '').trim();
+  return [
+    item.profile ? `Draft a reply in Mailordomo (profile ${item.profile}) to this email:` : 'Draft a reply in Mailordomo to this email:',
+    `From: ${item.from ?? '?'}`,
+    ...(item.author ? [`Written by: ${item.author} (through a form; the reply goes to them)`] : []),
+    `Subject: ${item.subject}`,
+    `Message-ID: ${item.messageId} (now ${item.ref})`,
+    `Read the whole thread first (${cli(`thread "${item.messageId}"`, item.profile)})${item.attachments.length ? ' and look at the attachments' : ''}.`,
+    ...(item.followUps ?? []).map((f) => `This conversation has follow-up F${f.id} (${f.kind}: ${f.what}). If the reply settles it, pass --resolves F${f.id}; if this message settles it, tell me.`),
+    ...samePersonPrompt(item),
+    notes ? `\nWhat I want to say:\n${notes}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** The sender's other conversations in the inbox, for the prompt: answer them together where they belong together. */
+function samePersonPrompt(item) {
+  const who = personOfMsg(item);
+  const others = who ? inboxOthers(who, new Set([item.messageId])).filter((i) => i.state === 'needs-reply' || i.state === 'drafted') : [];
+  if (!others.length) return who ? [`Their history with us: ${cli(`person ${who}`, item.profile)}`] : [];
+  return [
+    `They have ${others.length} other conversation${others.length === 1 ? '' : 's'} in the inbox:`,
+    ...others.map((i) => `- ${i.messageId} "${i.subject}" (${fmt(i.date)}${repliesOf(i).length ? `, ${repliesOf(i).map((r) => `#${r.id} ${r.status}`).join(', ')}` : ''})`),
+    `Where they belong together, answer them in this one reply (--covers <Message-ID>). History: ${cli(`person ${who}`, item.profile)}`,
+  ];
+}
+
+function inboxActionsHtml(item) {
+  const drafts = repliesOf(item).map((r) => `<button data-iact="open-draft" data-id="${r.id}">Open #${r.id}</button>`).join('');
+  const done = item.state === 'done'
+    ? '<button class="quiet" data-iact="undone">Back to needs reply</button>'
+    : item.state === 'needs-reply' ? '<button class="quiet" data-iact="done">No reply needed</button>' : '';
+  const archive = `<button data-iact="archive" title="Move to the archive folder${item.earlier.length ? `, with the ${item.earlier.length} older message${item.earlier.length === 1 ? '' : 's'} of this conversation` : ''}">Mark as done <kbd>D</kbd></button>`;
+  const move = moveTargets(item).length ? `<button class="quiet" data-iact="move" title="Put this message (or all mail from its sender) into another profile">Move to profile…</button>` : '';
+  return `${move}${done}${archive}<a href="message://${encodeURIComponent(item.messageId)}"><button>Open in Mail</button></a>${drafts}<button class="primary" data-iact="copy">Copy for Claude <kbd>C</kbd></button>`;
+}
+
+// ---------- move to profile ----------
+// The owner's routing choice for an inbox message (POST /api/routing): another profile that contains the
+// message's mailbox, optionally for all mail from its sender. The form lives in its own slot, outside the
+// re-rendered head, and its state in `state.move`, so live updates don't reset it.
+/** Profiles the message could move to: those containing its mailbox, other than its own. */
+const moveTargets = (item) => (multiProfile() && item?.messageId ? profiles().filter((p) => p.mailboxes.includes(item.mailbox) && p.id !== item.profile) : []);
+const senderOf = (item) => bareAddr(item.author ?? item.from) || '';
+
+function renderMoveForm() {
+  const slot = $('detail').querySelector('.move-slot');
+  if (!slot) return;
+  const item = inboxCurrent();
+  const mv = state.move;
+  if (!item || !mv || mv.messageId !== item.messageId) return setHtml(slot, '');
+  const targets = moveTargets(item);
+  const sender = senderOf(item);
+  const opts = targets.map((p) => `<label><input type="radio" name="moveTo" value="${esc(p.id)}" data-move-to ${mv.to === p.id ? 'checked' : ''}><span class="tag prof" style="${profileStyle(p.id)}">${esc(p.label)}</span></label>`).join('');
+  setHtml(slot, `<div class="fu-block move-block"><div class="label">Move to profile · now in ${esc(profileLabel(item.profile))}</div>
+    ${targets.length ? `<div class="opts">${opts}</div>` : '<div>No other profile contains this mailbox.</div>'}
+    ${sender ? `<label><input type="checkbox" data-move-sender ${mv.sender ? 'checked' : ''}> Always for mail from ${esc(sender)}</label>` : ''}
+    <div class="bar"><button class="primary" data-iact="move-go" ${mv.to && !mv.busy ? '' : 'disabled'}>${mv.busy ? 'Moving…' : 'Move'}</button><button class="quiet" data-iact="move-cancel">Cancel</button></div>
+    ${mv.error ? `<div class="notice bad"><span class="grow">${esc(mv.error)}</span></div>` : ''}</div>`);
+}
+
+async function moveToProfile(item) {
+  const mv = state.move;
+  if (!mv || mv.busy || !mv.to || mv.messageId !== item.messageId) return;
+  const target = mv.to;
+  const sender = mv.sender ? senderOf(item) : '';
+  // Moved out of the profile shown: it leaves the list, so the next one gets selected.
+  const leaves = !!state.profile && target !== state.profile;
+  const list = inboxVisible();
+  const at = list.findIndex((x) => x.messageId === item.messageId);
+  const next = list[at + 1] ?? list[at - 1];
+  mv.busy = true;
+  mv.error = '';
+  renderMoveForm();
+  try {
+    await api('POST', '/api/routing', { messageId: item.messageId, profile: target, rememberSender: !!sender });
+  } catch (err) {
+    if (state.move === mv) Object.assign(mv, { busy: false, error: err.message });
+    return renderMoveForm();
+  }
+  state.move = null;
+  state.threads.delete(item.messageId);
+  if (sender) state.people.clear();
+  toast(`Moved to ${profileLabel(target)}${sender ? `, with all mail from ${sender}` : ''}`);
+  if (leaves && next) state.inboxSel = next.messageId;
+  await refresh(true);
+}
+
+function inboxNavHtml(item) {
+  const list = inboxVisible();
+  const i = list.findIndex((x) => x.messageId === item.messageId);
+  if (i < 0 || list.length < 2) return '';
+  return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
+}
+
+function renderInboxDetail() {
+  const el = $('detail');
+  const item = inboxCurrent();
+  if (!item) {
+    state.lastPreviewKey = null;
+    const n = state.inbox?.counts?.['needs-reply'] ?? 0;
+    el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${n ? 'Pick a message' : 'Nothing waiting for a reply'}</strong>${n ? `${n} conversation${n === 1 ? '' : 's'} waiting for your reply.` : 'New mail shows up here within a couple of minutes.'}</div>`;
+    return;
+  }
+  const key = `inbox:${item.messageId}`;
+  if (state.lastPreviewKey !== key || !el.querySelector('.inbox-thread')) {
+    state.lastPreviewKey = key;
+    el.innerHTML = `
+      <div class="actionbar"></div>
+      <div class="scroll">
+        <div class="sheet-head"><div class="head-main"></div><div class="move-slot"></div><div class="head-notice"></div></div>
+        <div class="sheet">
+          <div class="ask">
+            <label for="claudeNotes">What should the reply say? <span>optional, goes into the prompt for Claude</span></label>
+            <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
+          </div>
+          <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span></div>
+          <div class="inbox-thread"></div>
+        </div>
+      </div>`;
+    $('claudeNotes').value = state.notes[item.messageId] ?? '';
+  }
+  const rows = [['From', item.from], ['Written by', item.author], ['To', item.to.join(', ')], ['Cc', item.cc.join(', ')]];
+  const env = rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${v.split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(personLink).join(', ')}</dd>`).join('')
+    + `<dt>Date</dt><dd>${fmt(item.date)} · <span class="mono">${esc(item.ref)}</span></dd>`
+    + (item.state !== 'needs-reply' ? `<dt>State</dt><dd>${esc(STATE_LABEL[item.state])}${item.reason ? ` · ${esc(item.reason)}` : ''}</dd>` : '')
+    + (multiProfile() && item.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(item.profile)}">${esc(profileLabel(item.profile))}</span></dd>` : '')
+    + triageDetailHtml(item);
+  setHtml(el.querySelector('.actionbar'), `${inboxNavHtml(item)}<span class="spacer"></span>${inboxActionsHtml(item)}`);
+  setHtml(el.querySelector('.head-main'), `<h2>${esc(item.subject || '(no subject)')}</h2><dl class="envelope">${env}</dl>${item.state === 'own' ? '' : personBlockHtml(personOfMsg(item), { ids: new Set([item.messageId]) })}`);
+  // This conversation has a running follow-up: maybe this is the answer you were waiting for.
+  setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="notice"><span class="grow"><b>F${f.id}</b> · ${esc(KIND_LABEL[f.kind])}: ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}">Open F${f.id}</button><button data-fu-done="${f.id}">Mark F${f.id} done</button></div>`).join(''));
+  renderMoveForm();
+  setHtml(el.querySelector('.inbox-thread'), threadHtml(item));
+}
+
+function selectInbox(messageId) {
+  state.person = null;
+  if (state.move?.messageId !== messageId) state.move = null;
+  state.inboxSel = messageId;
+  history.replaceState(null, '', '#inbox');
+  render(true);
+}
+
+function moveInbox(delta) {
+  const list = inboxVisible();
+  if (!list.length) return;
+  const i = list.findIndex((x) => x.messageId === state.inboxSel);
+  selectInbox((list[Math.min(list.length - 1, Math.max(0, i + delta))] ?? list[0]).messageId);
+}
+
+async function copyForClaude(item) {
+  try {
+    await navigator.clipboard.writeText(claudePrompt(item));
+    toast('Copied. Paste it into Claude Code; the draft shows up in Drafts.');
+  } catch {
+    toast('Couldn’t copy to the clipboard', { error: true });
+  }
+}
+
+async function inboxAction(action, target) {
+  const item = inboxCurrent();
+  if (action === 'refresh') {
+    state.threads.clear();
+    return act(async () => { state.inbox = await api('POST', `/api/inbox/refresh${scopeQs()}`); });
+  }
+  if (!item) return;
+  if (action === 'copy') return copyForClaude(item);
+  if (action === 'move') {
+    const targets = moveTargets(item);
+    state.move = state.move?.messageId === item.messageId ? null : { messageId: item.messageId, to: targets.length === 1 ? targets[0].id : '', sender: false, error: '', busy: false };
+    return renderMoveForm();
+  }
+  if (action === 'move-cancel') { state.move = null; return renderMoveForm(); }
+  if (action === 'move-go') return moveToProfile(item);
+  if (action === 'open-draft') return select(Number(target.dataset.id));
+  if (action === 'done' || action === 'undone') {
+    const list = inboxVisible();
+    const next = list[list.findIndex((x) => x.messageId === item.messageId) + 1];
+    const ok = await act(() => api('POST', '/api/inbox/done', { ref: item.messageId, done: action === 'done' }),
+      action === 'done' ? [`Marked “no reply needed”`, { action: { label: 'Undo', run: () => act(() => api('POST', '/api/inbox/done', { ref: item.messageId, done: false })) } }] : 'Back in “needs reply”');
+    if (ok && action === 'done' && next) selectInbox(next.messageId);
+  }
+  if (action === 'archive') return archiveInbox(item);
+  if (action === 'prio') {
+    const priority = target.dataset.p || null;
+    return act(() => api('POST', '/api/inbox/priority', { ref: item.messageId, priority }), priority ? `Priority: ${priority}` : 'Back to the model’s priority');
+  }
+  if (action === 'retriage') return act(() => api('POST', '/api/inbox/priority', { ref: item.messageId, retriage: true }), 'Prioritizing it again…');
+  if (action === 'snooze') return act(() => api('POST', '/api/inbox/snooze', { ref: item.messageId }), 'No reminders about it until tomorrow morning');
+  if (action === 'unsnooze') return act(() => api('POST', '/api/inbox/snooze', { ref: item.messageId, hours: 0 }), 'Reminders back on');
+}
+
+/** "Mark as done": archive the conversation's inbox messages, move on to the next, offer Undo. */
+async function archiveInbox(item) {
+  const list = inboxVisible();
+  const next = list[list.findIndex((x) => x.messageId === item.messageId) + 1];
+  let archived, dryRun;
+  const ok = await act(async () => { ({ archived, dryRun } = await api('POST', '/api/inbox/archive', { ref: item.messageId })); });
+  if (!ok) return;
+  state.threads.delete(item.messageId);
+  if (next) selectInbox(next.messageId);
+  const count = new Set(archived.flatMap((g) => g.messageIds)).size;
+  // Nothing left in INBOX to move: archived or deleted in Mail since the last poll. Nothing to undo.
+  if (!count && !dryRun) return toast(`Already gone from the inbox (archived or deleted in Mail): ${item.subject || '(no subject)'}`);
+  const undo = () => act(() => api('POST', '/api/inbox/unarchive', { archived }), 'Back in the inbox').then((back) => {
+    state.threads.delete(item.messageId);
+    if (back) selectInbox(item.messageId);
+  });
+  toast(`${dryRun ? 'Dry run, not moved' : 'Archived'}${count > 1 ? ` ${count} messages` : ''}: ${item.subject || '(no subject)'}`, { action: { label: 'Undo', run: undo } });
+}
+
+$('detail').addEventListener('input', (e) => {
+  if (e.target.id === 'claudeNotes' && state.inboxSel) state.notes[state.inboxSel] = e.target.value;
+});
+
+// ---------- follow-ups ----------
+// What the owner promised in a mail, or an answer they're waiting for, tied to the conversation. One added
+// to a draft starts when the mail is sent; when it's due, a notification links here.
+const KIND_LABEL = { promise: 'You promised', expect: 'Waiting for' };
+const FU_FILTERS = [
+  { key: 'open', label: 'Open', states: ['due', 'replied', 'today', 'upcoming'] },
+  { key: 'after-send', label: 'After sending', states: ['after-send'] },
+  { key: 'closed', label: 'Closed', states: ['done', 'cancelled'] },
+];
+const FU_ORDER = ['due', 'replied', 'today', 'upcoming', 'after-send', 'done', 'cancelled'];
+const UNIT = { h: ['hour', 'hours'], d: ['day', 'days'], w: ['week', 'weeks'], wd: ['working day', 'working days'], bd: ['working day', 'working days'] };
+
+const fuById = (id) => state.followUps.find((f) => f.id === id);
+const fuCurrent = () => fuById(state.fuSel);
+const peopleOf = (f) => f.thread.people.map(nameOf).join(', ') || f.thread.subject || '?';
+
+function fuVisible() {
+  const filter = FU_FILTERS.find((x) => x.key === state.fuFilter) ?? FU_FILTERS[0];
+  const list = state.followUps.filter((f) => filter.states.includes(f.state) && fuInFilter(f));
+  if (filter.key === 'closed') return list.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
+  return list.sort((a, b) => FU_ORDER.indexOf(a.state) - FU_ORDER.indexOf(b.state) || a.dueAt.localeCompare(b.dueAt) || a.id - b.id);
+}
+
+/** "5 working days after sending" for a draft with a relative due date, else undefined. */
+function relativeDue(f) {
+  const m = f.status === 'draft' && f.due.trim().toLowerCase().match(/^\+?(\d{1,3})\s*(h|d|w|wd|bd)$/);
+  return m ? `${m[1]} ${UNIT[m[2]][Number(m[1]) === 1 ? 0 : 1]} after sending` : undefined;
+}
+
+const dayDiff = (iso) => {
+  const a = new Date(iso); a.setHours(0, 0, 0, 0);
+  const b = new Date(); b.setHours(0, 0, 0, 0);
+  return Math.round((a - b) / 86400_000);
+};
+const fuDate = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+const fuTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** Short due label for the list, with a class for its colour. */
+function dueShort(f) {
+  if (f.state === 'after-send') return ['', relativeDue(f) ?? `due ${fuDate(f.dueAt)}`];
+  if (f.state === 'done' || f.state === 'cancelled') return ['', `${f.state} ${relTime(f.closedAt)}`];
+  if (f.state === 'replied') return ['due-ok', 'replied'];
+  const d = dayDiff(f.dueAt);
+  if (f.state === 'due') return ['due-bad', d === 0 ? `due ${fuTime(f.dueAt)}` : `overdue ${-d}d`];
+  if (d === 0) return ['due-warn', `today ${fuTime(f.dueAt)}`];
+  if (d === 1) return ['', 'tomorrow'];
+  return ['', d < 7 ? `in ${d} days` : fuDate(f.dueAt)];
+}
+
+/** Full due line for the detail. */
+function dueLong(f) {
+  const rel = relativeDue(f);
+  if (rel) return esc(rel);
+  const when = `${new Date(f.dueAt).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}, ${fuTime(f.dueAt)}`;
+  if (f.state === 'done' || f.state === 'cancelled') return esc(when);
+  // A reply doesn't change when it was due; show that part as for any open follow-up.
+  const [cls, label] = dueShort({ ...f, state: Date.parse(f.dueAt) <= Date.now() ? 'due' : 'upcoming' });
+  return `${esc(when)} · <span class="${cls}">${esc(label)}</span>`;
+}
+
+const fuIcon = (f) => `<span class="fu-icon ${f.state === 'done' || f.state === 'cancelled' ? 'closed' : f.kind}" title="${esc(KIND_LABEL[f.kind])}">${f.state === 'done' ? '✓' : f.kind === 'promise' ? '↗' : '↙'}</span>`;
+
+function renderFuChips() {
+  $('chips').hidden = false;
+  setHtml($('chips'), FU_FILTERS.map((x) => {
+    const n = state.followUps.filter((f) => x.states.includes(f.state) && fuInFilter(f)).length;
+    return `<button class="chip${state.fuFilter === x.key ? ' on' : ''}" data-fufilter="${x.key}">${x.label} <span class="n">${n}</span></button>`;
+  }).join(''));
+}
+
+function fuItemHtml(f) {
+  const [cls, label] = dueShort(f);
+  const mail = f.mail ? `#${f.mail.id} ${f.mail.subject}` : f.thread.subject;
+  const tags = [
+    profileTag(f.profile),
+    f.resolvingMail ? `<span class="tag t-ok">#${f.resolvingMail.id} ${esc(f.resolvingMail.status)}</span>` : '',
+    f.mail && f.mail.status !== 'sent' && f.state === 'after-send' ? `<span class="tag">#${f.mail.id} ${esc(f.mail.status)}</span>` : '',
+  ].join('');
+  return `<div class="item${f.id === state.fuSel ? ' selected' : ''}" data-fid="${f.id}">
+    <div class="lead">${fuIcon(f)}</div>
+    <div style="min-width:0">
+      <div class="row1"><span class="who">${esc(peopleOf(f))}</span><span class="when ${cls}">${esc(label)}</span></div>
+      <div class="subj">${esc(f.what)}</div>
+      <div class="row3"><span class="snippet">${f.reply ? `↩ ${esc(nameOf(f.reply.from ?? '?'))}: ${esc(f.reply.snippet ?? '')}` : `${esc(KIND_LABEL[f.kind])} · ${esc(mail)}`}</span>${tags}</div>
+    </div></div>`;
+}
+
+function renderFuList() {
+  const list = fuVisible();
+  if (!list.length) {
+    const empty = {
+      open: '<strong>Nothing to follow up</strong>When a mail promises something or asks for an answer, Claude adds a follow-up and it shows up here once the mail is sent.',
+      'after-send': '<strong>No follow-ups on unsent mail</strong>Follow-ups added to a draft wait here until the mail goes out.',
+      closed: '<strong>Nothing closed yet</strong>',
+    }[state.fuFilter];
+    setHtml($('list'), `<div class="empty">${empty}</div>`);
+    return;
+  }
+  let html = '';
+  let group = '';
+  for (const f of list) {
+    // Dividers in the open list: what needs you now, then what's coming.
+    const g = state.fuFilter !== 'open' ? '' : f.state === 'due' || f.state === 'replied' ? 'Needs you' : 'Coming up';
+    if (g !== group) { html += `<div class="divider">${g}</div>`; group = g; }
+    html += fuItemHtml(f);
+  }
+  setHtml($('list'), html);
+  if (state.lastScrolledId !== `f${state.fuSel}`) {
+    $('list').querySelector('.item.selected')?.scrollIntoView({ block: 'nearest' });
+    state.lastScrolledId = `f${state.fuSel}`;
+  }
+}
+
+function fuActionsHtml(f) {
+  if (f.status === 'done' || f.status === 'cancelled') return `<button class="primary" data-fuact="reopen">Reopen</button>`;
+  const anchor = f.thread.anchor;
+  const mailBtn = f.mail ? `<button data-fuact="open-mail">Open #${f.mail.id}</button>` : '';
+  const mailLink = anchor && f.status === 'open' ? `<a href="message://${encodeURIComponent(anchor)}"><button>Open in Mail</button></a>` : '';
+  // Snoozing counts working days from now, so Friday + 1 is Monday.
+  const snooze = `<span class="snooze" title="Due again in working days from now">Snooze <button class="quiet" data-fuact="snooze" data-due="1wd">+1 day</button><button class="quiet" data-fuact="snooze" data-due="3wd">+3 days</button><button class="quiet" data-fuact="snooze" data-due="5wd">+1 week</button></span>`;
+  if (f.status === 'draft') return `<button class="quiet danger" data-fuact="cancel">Remove</button><button data-fuact="edit">Edit <kbd>E</kbd></button>${mailBtn}`;
+  return `<button class="quiet danger" data-fuact="cancel">Cancel</button>${snooze}<button data-fuact="edit">Edit <kbd>E</kbd></button>${mailLink}<button data-fuact="copy">Copy for Claude <kbd>C</kbd></button><button class="primary" data-fuact="done">Done <kbd>D</kbd></button>`;
+}
+
+function fuNoticeHtml(f) {
+  if (f.reply) {
+    return `<div class="notice ok"><span class="grow"><b>${esc(nameOf(f.reply.from ?? '?'))} replied</b> ${fmt(f.reply.date)} · <span class="mono">${esc(f.reply.ref)}</span><br>${esc(f.reply.snippet ?? '')}<br><span style="opacity:.8">Does it settle this? Mark it done, or snooze it if you're still waiting.</span></span></div>`;
+  }
+  if (f.state === 'after-send') return `<div class="notice"><span class="grow">Starts when <b>#${f.mailId}</b> is sent${f.mail ? ` (now ${esc(f.mail.status)})` : ''}. Discarding the mail removes it.</span></div>`;
+  if (f.state === 'due') return `<div class="notice warn"><span class="grow">${f.kind === 'promise' ? 'Due: deliver it, or tell them when it will come.' : 'Due: no answer yet. Nudge them (Copy for Claude drafts a reply in the thread), or snooze.'}</span></div>`;
+  if (f.state === 'done' || f.state === 'cancelled') return `<div class="notice ${f.state === 'done' ? 'ok' : ''}"><span class="grow">${f.state === 'done' ? 'Done' : 'Cancelled'} ${fmt(f.closedAt)}${f.resolution ? ` · ${esc(f.resolution)}` : ''}</span></div>`;
+  return '';
+}
+
+function fuNavHtml(f) {
+  const list = fuVisible();
+  const i = list.findIndex((x) => x.id === f.id);
+  if (i < 0 || list.length < 2) return '';
+  return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
+}
+
+function renderFuDetail() {
+  const el = $('detail');
+  const f = fuCurrent();
+  if (!f) {
+    state.lastPreviewKey = null;
+    const n = scoped().followUps?.attention ?? 0;
+    el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${n ? 'Pick a follow-up' : 'Nothing needs you'}</strong>${n ? `${n} follow-up${n === 1 ? '' : 's'} due or answered.` : 'You get a notification when a follow-up is due.'}</div>`;
+    return;
+  }
+  if (state.fuEditing) return;
+  const key = `fu:${f.id}`;
+  if (state.lastPreviewKey !== key || !el.querySelector('.fu-detail')) {
+    state.lastPreviewKey = key;
+    el.innerHTML = `<div class="actionbar"></div><div class="scroll fu-detail"><div class="sheet-head"><div class="head-main"></div><div class="head-notice"></div></div>
+      <div class="sheet"><div class="ask"><label for="fuNotes">What should the follow-up say? <span>optional, goes into the prompt for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea></div>
+      <details class="history"><summary></summary><ol></ol></details></div></div>`;
+    $('fuNotes').value = state.notes[key] ?? '';
+    api('GET', `/api/followups/${f.id}`).then((full) => {
+      if (state.lastPreviewKey !== key) return;
+      const h = el.querySelector('details.history');
+      h.querySelector('summary').textContent = `History · ${full.events.length} event${full.events.length === 1 ? '' : 's'}`;
+      h.querySelector('ol').innerHTML = full.events.map((e) => `<li><span class="mono">${fmt(e.at)}</span> · <b>${esc(e.type)}</b>${e.detail ? ` · ${esc(e.detail)}` : ''}</li>`).join('');
+    }).catch(() => {});
+  }
+  $('fuNotes').closest('.ask').hidden = !(f.status === 'open');
+  const rows = [
+    ['Type', f.kind === 'promise' ? `<b>You promised</b> ${esc(peopleOf(f))} something` : `<b>Waiting for</b> an answer from ${esc(peopleOf(f))}`],
+    ['Due', dueLong(f)],
+    ['Email', f.mail ? `<a href="#${f.mail.id}" data-open-mail="${f.mail.id}">#${f.mail.id}</a> ${esc(f.mail.subject)} · ${esc(f.mail.status)}` : esc(f.thread.subject)],
+    ['Resolved by', f.resolvingMail ? `<a href="#${f.resolvingMail.id}" data-open-mail="${f.resolvingMail.id}">#${f.resolvingMail.id}</a> ${esc(f.resolvingMail.subject)} · ${esc(f.resolvingMail.status)} · done once it's sent` : ''],
+  ].filter(([, v]) => v);
+  const note = f.note ? `<div class="context"><div class="label">Note</div><div class="text">${esc(f.note)}</div></div>` : '';
+  setHtml(el.querySelector('.actionbar'), `${fuNavHtml(f)}<span class="mono" style="color:var(--ink-3)">F${f.id}</span><span class="spacer"></span>${fuActionsHtml(f)}`);
+  setHtml(el.querySelector('.head-main'), `<h2>${esc(f.what)}</h2>${note}<dl class="envelope">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
+  setHtml(el.querySelector('.head-notice'), fuNoticeHtml(f));
+}
+
+function renderFuEdit(f) {
+  state.fuEditing = true;
+  state.lastPreviewKey = null;
+  $('detail').innerHTML = `
+    <div class="actionbar"><strong>Editing F${f.id}</strong><span class="spacer"></span>
+      <button class="quiet" id="cancelFuEdit">Cancel <kbd>Esc</kbd></button><button class="primary" type="submit" form="fuEditForm">Save <kbd>⌘↵</kbd></button></div>
+    <div class="scroll">
+      <form class="edit" id="fuEditForm">
+        <label for="fu-kind">Type</label><select id="fu-kind" name="kind"><option value="promise" ${f.kind === 'promise' ? 'selected' : ''}>You promised them something</option><option value="expect" ${f.kind === 'expect' ? 'selected' : ''}>You're waiting for their answer</option></select>
+        <label for="fu-what">What</label><input id="fu-what" name="what" value="${esc(f.what)}">
+        <label for="fu-due">Due</label><input id="fu-due" name="due" value="${esc(f.due)}" placeholder="3d, 5wd, fri, 2026-10-12, 12. 10.">
+        <label for="fu-note" style="align-self:start;padding-top:8px">Note</label><textarea class="ctx" id="fu-note" name="note" placeholder="internal note">${esc(f.note ?? '')}</textarea>
+        <p class="hint">Due: 3d / 2w / 5wd (working days)${f.status === 'draft' ? ' count from when the mail is sent' : ' count from now'}; or tomorrow, fri, 2026-10-12, "2026-10-12 14:00", "12. 10.". Days without a time mean 9:00.</p>
+      </form>
+    </div>`;
+  $('fu-what').focus();
+}
+
+async function saveFuEdit() {
+  const f = fuCurrent();
+  // Only what changed: re-sending an unchanged relative due ("5wd") would count it again from now.
+  const fields = Object.fromEntries([...new FormData($('fuEditForm')).entries()].filter(([k, v]) => v !== (f[k] ?? '')));
+  const id = state.fuSel;
+  if (!Object.keys(fields).length) { state.fuEditing = false; state.lastPreviewKey = null; render(true); return; }
+  await act(async () => {
+    await api('PATCH', `/api/followups/${id}`, fields);
+    state.fuEditing = false;
+    state.lastPreviewKey = null;
+  }, `Saved F${id}`);
+}
+
+/** The prompt for Claude: deliver what was promised, or nudge for the answer, in the same thread. */
+function fuPrompt(f) {
+  const notes = (state.notes[`fu:${f.id}`] ?? '').trim();
+  const due = relativeDue(f) ?? `${fuDate(f.dueAt)} ${fuTime(f.dueAt)}`;
+  const lines = [
+    f.kind === 'promise'
+      ? `Follow-up F${f.id} in Mailordomo${f.profile ? ` (profile ${f.profile})` : ''}: I promised ${peopleOf(f)}: ${f.what} (due ${due}).`
+      : `Follow-up F${f.id} in Mailordomo${f.profile ? ` (profile ${f.profile})` : ''}: I'm waiting for ${peopleOf(f)}: ${f.what} (due ${due}).`,
+    f.thread.anchor ? `Read the conversation first: ${cli(`thread "${f.thread.anchor}"`, f.profile)}` : `Conversation: "${f.thread.subject}"`,
+    f.reply ? `They replied (${f.reply.messageId ?? f.reply.ref}). Tell me whether it settles F${f.id}; if it needs an answer, draft it.` : '',
+    f.kind === 'promise'
+      ? `Draft the reply in that thread that delivers it, with --resolves F${f.id}.`
+      : `Draft a short, friendly nudge as a reply in that thread, with --resolves F${f.id} and a new --expect for the next check.`,
+    notes ? `\nWhat I want to say:\n${notes}` : '',
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+
+function selectFu(id) {
+  const f = fuById(id);
+  if (!f) return void (state.profile && setProfile('').then(() => selectFu(id)));
+  // Opened from a link or a notification: don't keep it hidden behind the mailbox filter.
+  if (!fuInFilter(f)) setMailboxFilter('');
+  state.tab = 'followups';
+  state.fuEditing = false;
+  state.person = null;
+  if (!fuVisible().some((x) => x.id === id)) state.fuFilter = FU_FILTERS.find((x) => x.states.includes(f.state))?.key ?? 'open';
+  state.fuSel = id;
+  history.replaceState(null, '', `#f${id}`);
+  render(true);
+}
+
+function moveFu(delta) {
+  const list = fuVisible();
+  if (!list.length) return;
+  const i = list.findIndex((x) => x.id === state.fuSel);
+  selectFu((list[Math.min(list.length - 1, Math.max(0, i + delta))] ?? list[0]).id);
+}
+
+/** #f3 opens follow-up F3 (notifications link there), #followups the tab. */
+function openFuHash() {
+  const m = location.hash.match(/^#f(\d+)$/);
+  if (m) { selectFu(Number(m[1])); return true; }
+  if (location.hash === '#followups') { state.tab = 'followups'; render(true); return true; }
+  return false;
+}
+
+async function fuAction(action, f, el) {
+  if (!f) return;
+  if (action === 'edit') return renderFuEdit(f);
+  if (action === 'open-mail') return select(f.mail.id);
+  if (action === 'copy') {
+    try {
+      await navigator.clipboard.writeText(fuPrompt(f));
+      toast('Copied. Paste it into Claude Code; the draft shows up in Drafts.');
+    } catch {
+      toast('Couldn’t copy to the clipboard', { error: true });
+    }
+    return;
+  }
+  const next = state.tab === 'followups' ? (() => { const l = fuVisible(); const i = l.findIndex((x) => x.id === f.id); return l[i + 1] ?? l[i - 1]; })() : undefined;
+  const undo = () => ({ action: { label: 'Undo', run: () => act(() => api('POST', `/api/followups/${f.id}/reopen`), `F${f.id} reopened`) } });
+  let ok = false;
+  if (action === 'done') ok = await act(() => api('POST', `/api/followups/${f.id}/done`), [`F${f.id} done`, undo()]);
+  if (action === 'cancel') ok = await act(() => api('POST', `/api/followups/${f.id}/cancel`), [`F${f.id} ${f.status === 'draft' ? 'removed' : 'cancelled'}`, undo()]);
+  if (action === 'reopen') return act(() => api('POST', `/api/followups/${f.id}/reopen`), `F${f.id} reopened`);
+  if (action === 'snooze') {
+    const updated = await api('POST', `/api/followups/${f.id}/snooze`, { due: el.dataset.due }).catch((err) => toast(err.message, { error: true }));
+    if (updated) { toast(`F${f.id} snoozed to ${fuDate(updated.dueAt)}`); await refresh(true); }
+    return;
+  }
+  if (ok && next && state.tab === 'followups') selectFu(next.id);
+}
+
+/** The follow-ups of a mail (and the ones it resolves), shown above its envelope. */
+function mailFollowUpsHtml(m) {
+  const list = state.followUps.filter((f) => (f.mailId === m.id || f.resolvingMail?.id === m.id) && f.status !== 'cancelled');
+  const canAdd = !['discarded'].includes(m.status);
+  if (!list.length && !canAdd) return '';
+  const rows = list.map((f) => {
+    const resolves = f.mailId !== m.id;
+    const [cls, label] = dueShort(f);
+    const when = resolves ? 'done when this is sent' : f.state === 'after-send' ? (relativeDue(f) ?? `due ${fuDate(f.dueAt)}`) : label;
+    const remove = f.status === 'draft' && !resolves ? `<button class="quiet danger" data-fu-remove="${f.id}">Remove</button>` : '';
+    return `<div class="fu-row">${fuIcon(f)}<span class="what"><b>${resolves ? 'Resolves' : esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><span class="when ${resolves ? '' : cls}">${esc(when)}</span><a href="#f${f.id}" data-fu-open="${f.id}">F${f.id}</a>${remove}</div>`;
+  }).join('');
+  if (!list.length) return `<div class="fu-block" style="padding:6px 14px"><div class="label" style="margin:0">No follow-ups<button class="quiet" data-fu-add>+ Add follow-up</button></div></div>`;
+  return `<div class="fu-block"><div class="label">Follow-ups${m.status === 'sent' ? '' : ' · start when sent'}${canAdd ? '<button class="quiet" data-fu-add>+ Add</button>' : ''}</div>${rows}</div>`;
+}
+
+/** The inline "add follow-up" form under the mail's follow-ups. Kept outside the re-rendered head, so typing survives live updates. */
+function renderFuAddForm(focus) {
+  const slot = $('detail').querySelector('.fu-add-slot');
+  if (!slot) return;
+  const m = current();
+  const show = m && state.fuAddFor === m.id;
+  if (!show) { slot.innerHTML = ''; return; }
+  if (slot.querySelector('form')) return;
+  slot.innerHTML = `<div class="fu-block"><form class="fu-add" id="fuAddForm">
+    <select name="kind" aria-label="Type"><option value="expect">Waiting for</option><option value="promise">You promised</option></select>
+    <input name="what" placeholder="what, e.g. their decision on the offer" required>
+    <input name="due" placeholder="5wd, fri, 12. 10." required>
+    <span style="display:flex;gap:6px"><button class="quiet" type="button" id="fuAddCancel">Cancel</button><button class="primary" type="submit">Add</button></span>
+    <span class="hint">${m.status === 'sent' ? '3d / 5wd count from now.' : 'Starts when the mail is sent; 3d / 5wd count from then.'} Days without a time mean 9:00.</span>
+  </form></div>`;
+  if (focus) slot.querySelector('[name=what]').focus();
+}
+
+async function addFollowUp() {
+  const m = current();
+  const fields = Object.fromEntries(new FormData($('fuAddForm')).entries());
+  const ok = await act(() => api('POST', '/api/followups', { ...fields, mailId: m.id }), 'Follow-up added');
+  if (ok) { state.fuAddFor = null; renderFuAddForm(); }
+}
+
+$('detail').addEventListener('input', (e) => {
+  if (e.target.id === 'fuNotes' && state.fuSel) state.notes[`fu:${state.fuSel}`] = e.target.value;
+});
+
+// ---------- actions ----------
+// ---------- people ----------
+// Everything about one correspondent (/api/person): the owner's note, their messages in the inbox, our mails,
+// follow-ups and every conversation, across all mailboxes (of the profile shown). Any address opens it (#p/<address>); the
+// inbox and draft views show a short "same person" block. Views are kept for a minute in the page.
+const PERSON_TTL_MS = 60_000;
+const bareAddr = (formatted) => (formatted?.match(/<([^>]+)>$/)?.[1] ?? formatted ?? '').trim().toLowerCase();
+/** The person a message or mail is about: its sender (a form's author), or for the owner's own mail its first other recipient. */
+function personOfMsg(m) {
+  const sender = m.author ?? m.from;
+  if (sender && !isOwn(sender)) return bareAddr(sender);
+  return [...(m.to ?? []), ...(m.cc ?? [])].map(bareAddr).find((a) => a && !ownAddresses().has(a));
+}
+/** A name/address that opens the person page. */
+const personLink = (formatted) => isOwn(formatted) ? addrHtml(formatted)
+  : `<a class="person-link" href="#p/${encodeURIComponent(bareAddr(formatted))}" data-person="${esc(bareAddr(formatted))}" title="Everything with ${esc(bareAddr(formatted))}">${addrHtml(formatted)}</a>`;
+const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+/** The cached view of a person (loading it when missing or old); `text`: with the conversations' text. */
+function personFor(address, { text = false } = {}) {
+  const key = `${address}|${text ? 'text' : ''}`;
+  const cached = state.people.get(key);
+  if (cached && (cached.loading || Date.now() - cached.at < PERSON_TTL_MS)) return cached;
+  const entry = { loading: true, at: Date.now(), data: cached?.data };
+  state.people.set(key, entry);
+  api('GET', `/api/person?address=${encodeURIComponent(address)}${text ? '&text=1' : ''}${scopeQs('&')}`)
+    .then((data) => Object.assign(entry, { loading: false, data, error: undefined, at: Date.now() }))
+    .catch((err) => Object.assign(entry, { loading: false, error: err.message, at: Date.now() - PERSON_TTL_MS + 15_000 }))
+    .finally(() => (state.person ? state.person === address && renderPerson(true) : render()));
+  return entry;
+}
+const forgetPerson = (address) => { for (const key of [...state.people.keys()]) if (key.startsWith(`${address}|`)) state.people.delete(key); };
+
+/** Inbox items in the same conversation as these Message-IDs: the items themselves, their earlier messages and their newest one. */
+function conversationOf(ids) {
+  const items = inboxItems();
+  const inIt = new Set(items.filter((i) => ids.has(i.messageId)).map((i) => i.ref));
+  for (const i of items) if (i.earlier.some((r) => inIt.has(r))) inIt.add(i.ref);
+  for (const i of items) if (inIt.has(i.ref)) i.earlier.forEach((r) => inIt.add(r));
+  return new Set(items.filter((i) => inIt.has(i.ref)).map((i) => i.messageId));
+}
+
+/** Their other conversations in the inbox (the newest message of each), leaving out the one(s) of `ids`. */
+function inboxOthers(address, ids) {
+  const skip = conversationOf(ids);
+  return inboxItems().filter((i) => i.state !== 'own' && i.state !== 'earlier' && !skip.has(i.messageId) && personOfMsg(i) === address);
+}
+
+/** How many of their inbox messages "Also archive their other messages" moves: all of theirs outside the reply's conversations. */
+function senderExtra(m) {
+  const address = personOfMsg({ to: m.to, cc: m.cc });
+  if (!m.reply || !address) return 0;
+  const skip = conversationOf(new Set([m.reply.messageId, ...(m.covers ?? []).map((c) => c.messageId)]));
+  return inboxItems().filter((i) => i.state !== 'own' && !skip.has(i.messageId) && personOfMsg(i) === address).length;
+}
+
+/**
+ * The short block in the inbox and draft views: who it is (the owner's note, history), their other conversations
+ * still in the inbox, and the mails we recently sent or drafted to them. `ids`: the conversation being looked at or answered.
+ */
+function personBlockHtml(address, { ids = new Set(), mail } = {}) {
+  if (!address) return '';
+  const entry = personFor(address);
+  const p = entry.data;
+  const others = inboxOthers(address, ids);
+  const recent = (p?.mails ?? []).filter((x) => x.id !== mail?.id && Date.now() - Date.parse(x.at) < 14 * 86400_000);
+  const facts = p ? [
+    p.stats.conversations ? `${p.stats.conversations} conversation${p.stats.conversations === 1 ? '' : 's'} since ${fmtDay(p.stats.first)}` : 'no earlier mail',
+    p.stats.lastOut ? `you last wrote ${relTime(p.stats.lastOut)}` : '',
+  ].filter(Boolean) : [entry.loading ? 'loading…' : entry.error ? esc(entry.error) : ''];
+  const note = p?.note ? `<div class="person-note">${esc(p.note.text)}</div>` : '';
+  const otherRows = others.map((i) => `<div class="fu-row"><span class="tag">${esc(STATE_LABEL[i.state])}</span><span class="what"><a href="#inbox" data-goto-inbox="${esc(i.messageId)}">${esc(i.subject || '(no subject)')}</a>${i.earlier.length ? ` <span class="tag">+${i.earlier.length} earlier</span>` : ''}</span><span class="when">${relTime(i.date)}</span></div>`).join('');
+  const mailRows = recent.map((x) => `<div class="fu-row"><span class="tag t-ok">#${x.id} ${esc(x.status)}</span><span class="what"><a href="#${x.id}" data-open-mail="${x.id}">${esc(x.subject)}</a></span><span class="when">${relTime(x.at)}</span></div>`).join('');
+  // Nothing to say about someone new (this conversation is all there is), and nothing while it loads.
+  if (!note && !otherRows && !mailRows && (p?.stats.conversations ?? 0) <= 1) return '';
+  const name = p?.names?.[0] ?? address;
+  return `<div class="fu-block person-block"><div class="label"><b>${esc(name)}</b>${facts.length ? ` · ${facts.join(' · ')}` : ''}<button class="quiet" data-person="${esc(address)}">History →</button></div>${note}`
+    + (otherRows ? `<div class="sub">Their other conversations in the inbox</div>${otherRows}` : '')
+    + (mailRows ? `<div class="sub">Our mails to them, last 14 days</div>${mailRows}` : '')
+    + '</div>';
+}
+
+function openPerson(address) {
+  if (!address) return;
+  if (!state.person) state.personBack = location.hash;
+  state.person = address;
+  state.editing = false;
+  state.fuEditing = false;
+  state.lastPreviewKey = null;
+  history.replaceState(null, '', `#p/${encodeURIComponent(address)}`);
+  render(true);
+}
+
+function closePerson() {
+  state.person = null;
+  state.lastPreviewKey = null;
+  history.replaceState(null, '', state.personBack || '#');
+  render(true);
+}
+
+/** A conversation on the person page: its messages with text (the history period), else read on opening. */
+function convBodyHtml(c) {
+  const loaded = state.convThreads.get(c.anchor);
+  const own = c.messages ?? [];
+  if (own.length && own.every((m) => m.text !== undefined)) return messagesHtml([...own].reverse(), { open: 3 });
+  if (!loaded) {
+    const entry = { loading: true };
+    state.convThreads.set(c.anchor, entry);
+    api('GET', `/api/thread?ref=${encodeURIComponent(c.anchor)}${scopeQs('&')}`)
+      .then((messages) => Object.assign(entry, { loading: false, messages }))
+      .catch((err) => Object.assign(entry, { loading: false, error: err.message }))
+      .finally(() => {
+        const d = [...$('detail').querySelectorAll('details.conv')].find((x) => x.dataset.anchor === c.anchor);
+        if (d?.open) d.querySelector('.conv-body').innerHTML = convBodyHtml(c);
+      });
+    return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
+  }
+  if (loaded.loading) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
+  if (loaded.error) return `<div class="notice warn"><span class="grow">Couldn’t load it: ${esc(loaded.error)}</span></div>`;
+  return messagesHtml([...loaded.messages].reverse(), { open: 3 });
+}
+
+function renderPerson(force = false) {
+  const el = $('detail');
+  const address = state.person;
+  const entry = personFor(address, { text: true });
+  const p = entry.data;
+  const key = JSON.stringify(['person', address, entry.at, entry.loading, state.inbox?.checkedAt]);
+  if (!force && state.lastPreviewKey === key && el.querySelector('.person-page')) return;
+  state.lastPreviewKey = key;
+  // Keep a note being typed across live updates.
+  const typing = document.activeElement?.id === 'personNote' ? $('personNote').value : undefined;
+  const scrollTop = el.querySelector('.scroll')?.scrollTop;
+  const bar = `<button class="quiet" data-pact="back">← Back</button><span class="spacer"></span><button class="quiet" data-pact="refresh">Refresh</button><button class="primary" data-pact="copy">Copy for Claude <kbd>C</kbd></button>`;
+  if (!p) {
+    el.innerHTML = `<div class="actionbar">${bar}</div><div class="scroll person-page"><div class="sheet-head"><h2>${esc(address)}</h2>${entry.error ? `<div class="notice warn"><span class="grow">${esc(entry.error)}</span></div>` : '<div class="thread-loading">Loading everything with them…</div>'}</div></div>`;
+    return;
+  }
+  const s = p.stats;
+  const stats = [
+    `${s.messages} message${s.messages === 1 ? '' : 's'} in ${s.conversations} conversation${s.conversations === 1 ? '' : 's'}${s.first ? ` since ${fmtDay(s.first)}` : ''}`,
+    s.lastIn ? `last from them ${relTime(s.lastIn)}` : '', s.lastOut ? `last from you ${relTime(s.lastOut)}` : '',
+  ].filter(Boolean).join(' · ');
+  const inboxRows = p.inbox.map((i) => `<div class="fu-row"><span class="tag">${esc(STATE_LABEL[i.state] ?? i.state)}</span><span class="what"><a href="#inbox" data-goto-inbox="${esc(i.messageId)}">${esc(i.subject || '(no subject)')}</a> <span class="addr">${esc(i.snippet)}</span></span><span class="when">${relTime(i.date)}</span></div>`).join('');
+  const mailRows = p.mails.map((x) => `<div class="fu-row"><span class="tag t-ok">#${x.id} ${esc(x.status)}</span><span class="what"><a href="#${x.id}" data-open-mail="${x.id}">${esc(x.subject)}</a></span><span class="when">${relTime(x.at)}</span></div>`).join('');
+  const fuRows = p.followUps.map((f) => `<div class="fu-row">${fuIcon({ ...f, state: f.status })}<span class="what"><b>${esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><span class="when">${fuDate(f.dueAt)}</span><a href="#f${f.id}" data-fu-open="${f.id}">F${f.id}</a></div>`).join('');
+  const block = (label, rows) => (rows ? `<div class="fu-block"><div class="label">${label}</div>${rows}</div>` : '');
+  const convs = p.conversations.map((c) => {
+    const open = state.openConvs.has(c.anchor);
+    const range = c.first && c.last && fmtDay(c.first) !== fmtDay(c.last) ? `${fmtDay(c.first)} – ${fmtDay(c.last)}` : fmtDay(c.last);
+    // The newest text, when it's known: form conversations all have the same subject.
+    const snip = (c.messages?.findLast((x) => x.text)?.text ?? '').replace(/^\[Attachment[^\]]*\]$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    return `<details class="conv" data-anchor="${esc(c.anchor)}" ${open ? 'open' : ''}><summary><span class="mono">${esc(range)}</span><b>${esc(c.subject || '(no subject)')}</b><span class="snip">${esc(snip)}</span><span class="tag">${c.count} msg</span><span class="tag">${c.lastDirection === 'in' ? 'last: them' : 'last: you'}</span></summary><div class="conv-body">${open ? convBodyHtml(c) : ''}</div></details>`;
+  }).join('');
+  const missing = p.text?.missing ? ` ${p.text.missing} of the newest aren’t downloaded yet; they load when you open their conversation.` : '';
+  el.innerHTML = `<div class="actionbar">${bar}</div>
+    <div class="scroll person-page">
+      <div class="sheet-head">
+        <h2>${esc(p.names[0] ?? p.address)}</h2>
+        <div class="stats">${esc(p.address)}${p.names.length > 1 ? ` · also ${esc(p.names.slice(1).join(', '))}` : ''}<br>${esc(stats)}</div>
+        <div class="fu-block"><div class="label">Your note · Claude sees it with every draft to them</div>
+          <textarea id="personNote" placeholder="e.g. long-time customer, prefers English"></textarea>
+          <div class="note-bar"><span>${p.note ? `Saved ${relTime(p.note.updatedAt)}` : 'Not saved yet'}</span><button data-pact="save-note">Save note</button></div></div>
+        ${block(`In the inbox · ${p.inbox.length}`, inboxRows)}${block('Our mails', mailRows)}${block('Follow-ups', fuRows)}
+        ${p.indexComplete ? '' : '<div class="notice warn"><span class="grow">The mailbox index is still filling in: older history may be missing.</span></div>'}
+      </div>
+      <div class="sheet">
+        <div class="sheet-bar"><span>Conversations, newest first${missing}</span></div>
+        ${convs || '<div class="empty">No mail with them yet.</div>'}
+      </div>
+    </div>`;
+  $('personNote').value = typing ?? p.note?.text ?? '';
+  if (typing !== undefined) $('personNote').focus();
+  if (scrollTop) el.querySelector('.scroll').scrollTop = scrollTop;
+}
+
+/** The prompt for Claude from the person page: their history, then whatever the owner wants. */
+function personPrompt(p) {
+  return [
+    `Look at my whole history with ${p.names[0] ? `${p.names[0]} <${p.address}>` : p.address} in Mailordomo (${cli(`person ${p.address}`, p.profile)}).`,
+    p.inbox.some((i) => i.state === 'needs-reply') ? 'Then draft one reply that answers everything of theirs still waiting in the inbox (reply to the newest, --covers the others).' : '',
+  ].filter(Boolean).join('\n');
+}
+
+async function personAction(action) {
+  const address = state.person;
+  if (action === 'back') return closePerson();
+  if (action === 'refresh') { forgetPerson(address); state.convThreads.clear(); return renderPerson(true); }
+  const p = personFor(address, { text: true }).data;
+  if (action === 'copy' && p) {
+    try { await navigator.clipboard.writeText(personPrompt(p)); toast('Copied. Paste it into Claude Code.'); } catch { toast('Couldn’t copy to the clipboard', { error: true }); }
+  }
+  if (action === 'save-note') {
+    const note = $('personNote').value;
+    const ok = await act(() => api('POST', '/api/person/note', { address, note }), note.trim() ? 'Note saved. Claude sees it with every draft to them.' : 'Note removed');
+    if (ok) { forgetPerson(address); renderPerson(true); }
+  }
+}
+
+function select(id, { switchTab = true } = {}) {
+  const m = state.mails.find((x) => x.id === id);
+  // Not in the profile shown (a link, a notification): show all profiles and look again.
+  if (!m) return void (state.profile && setProfile('').then(() => select(id, { switchTab })));
+  if (!mailInFilter(m)) setMailboxFilter('');
+  state.editing = false;
+  state.person = null;
+  state.selectedId = id;
+  if (switchTab && tabOf(m.status) !== state.tab) { state.tab = tabOf(m.status); state.tag = ''; }
+  history.replaceState(null, '', `#${id}`);
+  render(true);
+}
+
+function move(delta) {
+  if (state.tab === 'inbox') return moveInbox(delta);
+  if (state.tab === 'followups') return moveFu(delta);
+  const list = visible();
+  if (!list.length) return;
+  const i = list.findIndex((m) => m.id === state.selectedId);
+  const next = list[Math.min(list.length - 1, Math.max(0, i + delta))] ?? list[0];
+  select(next.id, { switchTab: false });
+}
+
+/** The mail to show after the current one leaves this tab. */
+function neighbour(id) {
+  const list = visible();
+  const i = list.findIndex((m) => m.id === id);
+  return list[i + 1] ?? list[i - 1];
+}
+
+/** After approving: a red "Stop sending" button that counts down the undo window. */
+function stopToast(ids) {
+  const until = Date.now() + state.status.config.undoSeconds * 1000;
+  const what = ids.length === 1 ? `#${ids[0]}` : `${ids.length} emails`;
+  toast((s) => (s > 0 ? `Approved ${what}. Sending starts in ${s}s.` : `Approved ${what}. Sending now.`), {
+    until,
+    stop: true,
+    action: {
+      label: 'Stop sending',
+      run: () => act(
+        () => Promise.all(ids.map((id) => api('POST', `/api/mails/${id}/unapprove`))),
+        `Stopped. ${ids.length === 1 ? `#${ids[0]} is` : `${ids.length} emails are`} back in drafts.`,
+      ),
+    },
+  });
+}
+
+async function approve(m) {
+  const next = neighbour(m.id);
+  const archiveSender = state.archiveSender.has(m.id) && senderExtra(m) > 0;
+  const ok = await act(() => approveConfirmed(`/api/mails/${m.id}/approve`, { archive: archiveOnSend(m) || archiveSender, archiveSender }));
+  if (!ok) return;
+  stopToast([m.id]);
+  if (next) select(next.id, { switchTab: false });
+}
+
+async function discard(m) {
+  const next = neighbour(m.id);
+  const ok = await act(() => api('POST', `/api/mails/${m.id}/discard`), [`Discarded #${m.id}`, { action: { label: 'Undo', run: () => act(() => api('POST', `/api/mails/${m.id}/restore`), `Restored #${m.id}`) } }]);
+  if (ok) next ? select(next.id, { switchTab: false }) : ((state.selectedId = null), render(true));
+}
+
+$('tabs').addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]')?.dataset.tab;
+  if (!tab) return;
+  state.tab = tab;
+  state.tag = '';
+  state.editing = false;
+  state.person = null;
+  state.lastPreviewKey = null;
+  state.lastScrolledId = null;
+  state.selectedId = visible()[0]?.id ?? null;
+  state.fuEditing = false;
+  history.replaceState(null, '', tab === 'inbox' ? '#inbox' : tab === 'followups' ? (state.fuSel ? `#f${state.fuSel}` : '#followups') : state.selectedId ? `#${state.selectedId}` : '#');
+  render(true);
+});
+
+$('mbFilter').addEventListener('change', (e) => setMailboxFilter(e.target.value));
+$('profiles').addEventListener('click', (e) => {
+  const pill = e.target.closest('[data-profile]');
+  if (pill) setProfile(pill.dataset.profile);
+});
+
+$('discardedBtn').addEventListener('click', () => {
+  state.tab = state.tab === 'discarded' ? 'draft' : 'discarded';
+  state.tag = '';
+  state.editing = false;
+  state.person = null;
+  state.selectedId = visible()[0]?.id ?? null;
+  render(true);
+});
+
+$('chips').addEventListener('click', (e) => {
+  const fuFilter = e.target.closest('[data-fufilter]')?.dataset.fufilter;
+  if (fuFilter) {
+    state.fuFilter = fuFilter;
+    state.fuEditing = false;
+    if (!fuVisible().some((f) => f.id === state.fuSel)) state.fuSel = fuVisible()[0]?.id ?? null;
+    return render(true);
+  }
+  const filter = e.target.closest('[data-ifilter]')?.dataset.ifilter;
+  if (filter) {
+    state.inboxFilter = filter;
+    if (!inboxVisible().some((i) => i.messageId === state.inboxSel)) state.inboxSel = inboxVisible()[0]?.messageId ?? null;
+    return render(true);
+  }
+  const chip = e.target.closest('[data-tag]');
+  if (!chip) return;
+  state.tag = chip.dataset.tag;
+  if (!visible().some((m) => m.id === state.selectedId)) state.selectedId = visible()[0]?.id ?? null;
+  render(true);
+});
+
+$('bulk').addEventListener('change', (e) => {
+  if (e.target.id !== 'checkAll') return;
+  for (const m of visible()) e.target.checked ? state.checked.add(m.id) : state.checked.delete(m.id);
+  render();
+});
+
+$('bulk').addEventListener('click', (e) => {
+  if (e.target.closest('#clearChecked')) { state.checked.clear(); render(); return; }
+  if (!e.target.closest('#approveChecked')) return;
+  const ids = [...state.checked];
+  if (ids.length > 1 && !confirm(`Approve ${ids.length} emails? They will be sent one by one.`)) return;
+  const archive = ids.filter((id) => archiveOnSend(state.mails.find((m) => m.id === id)));
+  const archiveSender = ids.filter((id) => state.archiveSender.has(id) && senderExtra(state.mails.find((m) => m.id === id)) > 0);
+  act(async () => { await approveConfirmed('/api/approve', { ids, archive, archiveSender }); state.checked.clear(); }).then((ok) => ok && stopToast(ids));
+});
+
+$('list').addEventListener('click', (e) => {
+  const iact = e.target.closest('[data-iact]');
+  if (iact) return inboxAction(iact.dataset.iact, iact);
+  const fid = e.target.closest('[data-fid]')?.dataset.fid;
+  if (fid) return selectFu(Number(fid));
+  const mid = e.target.closest('[data-mid]')?.dataset.mid;
+  if (mid) return selectInbox(mid);
+  const check = e.target.closest('[data-check]');
+  if (check) {
+    const id = Number(check.dataset.check);
+    check.checked ? state.checked.add(id) : state.checked.delete(id);
+    render();
+    return;
+  }
+  const item = e.target.closest('[data-id]');
+  if (item) select(Number(item.dataset.id), { switchTab: false });
+});
+
+$('detail').addEventListener('click', (e) => {
+  const personEl = e.target.closest('[data-person]');
+  if (personEl) { e.preventDefault(); return openPerson(personEl.dataset.person); }
+  const pact = e.target.closest('[data-pact]');
+  if (pact) return personAction(pact.dataset.pact);
+  const gotoInbox = e.target.closest('[data-goto-inbox]');
+  if (gotoInbox) {
+    e.preventDefault();
+    const item = inboxItems().find((i) => i.messageId === gotoInbox.dataset.gotoInbox);
+    if (!item) return toast('Not in the inbox any more');
+    state.person = null;
+    state.tab = 'inbox';
+    if (!itemInFilter(item)) setMailboxFilter('');
+    if (!inboxVisible().some((i) => i.messageId === item.messageId)) state.inboxFilter = 'all';
+    return selectInbox(item.messageId);
+  }
+  const nav = e.target.closest('[data-nav]');
+  if (nav) return move(Number(nav.dataset.nav));
+  const fuLink = e.target.closest('[data-fu-open]');
+  if (fuLink) { e.preventDefault(); return selectFu(Number(fuLink.dataset.fuOpen)); }
+  const mailLink = e.target.closest('[data-open-mail]');
+  if (mailLink) { e.preventDefault(); return select(Number(mailLink.dataset.openMail)); }
+  const fuDone = e.target.closest('[data-fu-done]');
+  if (fuDone) return fuAction('done', fuById(Number(fuDone.dataset.fuDone)));
+  const fuRemove = e.target.closest('[data-fu-remove]');
+  if (fuRemove) return fuAction('cancel', fuById(Number(fuRemove.dataset.fuRemove)));
+  if (e.target.closest('[data-fu-add]')) { state.fuAddFor = state.fuAddFor === current()?.id ? null : current()?.id; renderFuAddForm(true); return; }
+  if (e.target.closest('#fuAddCancel')) { state.fuAddFor = null; renderFuAddForm(); return; }
+  const fuact = e.target.closest('[data-fuact]');
+  if (fuact) return fuAction(fuact.dataset.fuact, fuCurrent(), fuact);
+  if (e.target.closest('#cancelFuEdit')) { state.fuEditing = false; state.lastPreviewKey = null; render(true); return; }
+  const iact = e.target.closest('[data-iact]');
+  if (iact) return inboxAction(iact.dataset.iact, iact);
+  const mode = e.target.closest('[data-mode]')?.dataset.mode;
+  if (mode) { state.previewMode = mode; render(true); return; }
+  if (e.target.closest('#cancelEdit')) { state.editing = false; render(true); return; }
+  if (e.target.closest('#attAdd')) { $('attInput').click(); return; }
+  const attToggle = e.target.closest('[data-att-toggle]')?.dataset.attToggle;
+  if (attToggle) { const d = state.editAtts.detach; d.has(attToggle) ? d.delete(attToggle) : d.add(attToggle); renderEditAtts(); return; }
+  const attUnadd = e.target.closest('[data-att-unadd]')?.dataset.attUnadd;
+  if (attUnadd !== undefined) { state.editAtts.add.splice(Number(attUnadd), 1); renderEditAtts(); return; }
+  const action = e.target.closest('[data-act]')?.dataset.act;
+  const m = current();
+  if (!action || !m) return;
+  if (action === 'approve') return approve(m);
+  if (action === 'discard') return discard(m);
+  if (action === 'edit') return renderEdit();
+  const done = { unapprove: `Stopped. #${m.id} is back in drafts.`, retry: `#${m.id} queued again`, restore: `Restored #${m.id}`, 'sent-folder': `#${m.id} saved to Sent`, 'after-send': `#${m.id}: conversation archived` };
+  act(() => api('POST', `/api/mails/${m.id}/${action}`), done[action]);
+});
+
+// Conversations on the person page load their messages when opened ("toggle" doesn't bubble).
+$('detail').addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.matches?.('details.conv') || !state.person) return;
+  const anchor = d.dataset.anchor;
+  if (!d.open) return void state.openConvs.delete(anchor);
+  state.openConvs.add(anchor);
+  const c = personFor(state.person, { text: true }).data?.conversations.find((x) => x.anchor === anchor);
+  if (c) d.querySelector('.conv-body').innerHTML = convBodyHtml(c);
+}, true);
+
+$('detail').addEventListener('change', (e) => {
+  if (e.target.matches('[data-signature]') && current()) return void setSignature(current(), e.target.value);
+  if (e.target.matches('[data-move-to]') && state.move) { state.move.to = e.target.value; state.move.error = ''; return renderMoveForm(); }
+  if (e.target.matches('[data-move-sender]') && state.move) { state.move.sender = e.target.checked; return renderMoveForm(); }
+  if (e.target.matches('[data-archive]') && current()) {
+    e.target.checked ? state.keepInInbox.delete(current().id) : state.keepInInbox.add(current().id);
+    // Their other messages only go along with the conversation.
+    if (!e.target.checked) state.archiveSender.delete(current().id);
+    renderBulk();
+    renderDetail(false);
+    return;
+  }
+  if (e.target.matches('[data-archive-sender]') && current()) {
+    const id = current().id;
+    if (e.target.checked) { state.archiveSender.add(id); state.keepInInbox.delete(id); } else state.archiveSender.delete(id);
+    renderBulk();
+    renderDetail(false);
+    return;
+  }
+  if (e.target.id === 'attInput' && e.target.files?.length) addEditFiles([...e.target.files]).catch((err) => toast(err.message, { error: true }));
+});
+
+// Files dropped onto the editor are attached (on Save); elsewhere a drop would open the file in the tab.
+$('detail').addEventListener('dragover', (e) => { if (state.editing && e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+$('detail').addEventListener('drop', (e) => {
+  if (!state.editing || !e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  addEditFiles([...e.dataTransfer.files]).catch((err) => toast(err.message, { error: true }));
+});
+
+$('detail').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (e.target.id === 'fuAddForm') return addFollowUp();
+  if (e.target.id === 'fuEditForm') return saveFuEdit();
+  saveEdit();
+});
+
+const togglePause = () => {
+  const paused = state.status?.queue.paused;
+  act(() => api('POST', `/api/queue/${paused ? 'resume' : 'pause'}`), paused ? 'Sending resumed' : 'Sending paused');
+};
+$('pauseBtn').addEventListener('click', togglePause);
+$('mbBanners').addEventListener('click', (e) => {
+  const id = e.target.closest('[data-mb-resume]')?.dataset.mbResume;
+  if (id) act(() => api('POST', '/api/queue/resume', { mailbox: id }), `Sending from ${mailboxById(id)?.address ?? id} resumed`);
+});
+$('bannerResume').addEventListener('click', togglePause);
+
+$('checkBtn').addEventListener('click', async () => {
+  $('checkBtn').disabled = true;
+  $('checkBtn').textContent = 'Testing…';
+  try {
+    const { mailboxes: results } = await api('POST', '/api/check');
+    const bad = results.filter((r) => !r.smtp.startsWith('ok') && r.smtp !== 'dry-run' || !r.imap.startsWith('ok') && r.imap !== 'dry-run');
+    toast(!bad.length
+      ? `Connected to SMTP and IMAP${results.length > 1 ? ` of all ${results.length} mailboxes` : ''}. Nothing was sent.`
+      : bad.map((r) => `${results.length > 1 ? `${r.address}: ` : ''}SMTP: ${r.smtp} · IMAP: ${r.imap}`).join(' — '), { error: !!bad.length });
+  } catch (err) {
+    toast(err.message, { error: true });
+  }
+  $('checkBtn').disabled = false;
+  $('checkBtn').textContent = 'Test connection';
+});
+
+document.addEventListener('keydown', (e) => {
+  if (state.editing) {
+    if (e.key === 'Escape') { state.editing = false; render(true); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveEdit(); }
+    return;
+  }
+  if (state.fuEditing && state.tab === 'followups') {
+    if (e.key === 'Escape') { state.fuEditing = false; state.lastPreviewKey = null; render(true); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveFuEdit(); }
+    return;
+  }
+  if (e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const m = current();
+  if (e.key === 'u' && toastAction) { e.preventDefault(); $('toastAction').click(); return; }
+  if (state.person) {
+    if (e.key === 'Escape') { e.preventDefault(); closePerson(); return; }
+    if (e.key === 'c') { e.preventDefault(); personAction('copy'); return; }
+  }
+  if (state.tab === 'followups') {
+    const f = fuCurrent();
+    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'd' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('done', f); }
+    else if (e.key === 'e' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('edit', f); }
+    else if (e.key === 'c' && f) { e.preventDefault(); fuAction('copy', f); }
+    return;
+  }
+  if (state.tab === 'inbox') {
+    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'c' && inboxCurrent()) { e.preventDefault(); copyForClaude(inboxCurrent()); }
+    else if (e.key === 'd' && inboxCurrent()) { e.preventDefault(); archiveInbox(inboxCurrent()); }
+    return;
+  }
+  if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+  else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+  // preventDefault so the key doesn't also type into the edit form that gains focus.
+  else if (e.key === 'a' && m?.status === 'draft') { e.preventDefault(); approve(m); }
+  else if (e.key === 'e') { e.preventDefault(); renderEdit(); }
+  else if (e.key === 'x' && m?.status === 'draft') { e.preventDefault(); state.checked.has(m.id) ? state.checked.delete(m.id) : state.checked.add(m.id); render(); }
+});
+
+/** "#p/<address>": the person page. */
+function openPersonHash() {
+  const m = location.hash.match(/^#p\/(.+)$/);
+  if (!m) return false;
+  const address = decodeURIComponent(m[1]).toLowerCase();
+  if (address !== state.person) openPerson(address);
+  return true;
+}
+
+/** "#i/<Message-ID>": one inbox message (from an "urgent mail" notification). */
+function openInboxHash() {
+  const m = location.hash.match(/^#i\/(.+)$/);
+  if (!m) return false;
+  const messageId = decodeURIComponent(m[1]);
+  state.tab = 'inbox';
+  state.inboxFilter = 'needs';
+  // Not in the profile shown: show all profiles, then select it.
+  if (state.profile && state.inbox && !inboxItems().some((i) => i.messageId === messageId)) {
+    setProfile('').then(() => { state.tab = 'inbox'; selectInbox(messageId); });
+    return true;
+  }
+  selectInbox(messageId);
+  return true;
+}
+
+window.addEventListener('hashchange', () => {
+  if (openInboxHash()) return;
+  if (openPersonHash()) return;
+  if (location.hash === '#inbox' && state.tab !== 'inbox') { state.tab = 'inbox'; render(true); return; }
+  if (openFuHash()) return;
+  const id = Number(location.hash.slice(1));
+  if (id && id !== state.selectedId) select(id);
+});
+
+(async () => {
+  await refresh();
+  const id = Number(location.hash.slice(1));
+  if (location.hash === '#inbox') { state.tab = 'inbox'; render(true); }
+  else if (openInboxHash()) { /* one inbox message */ }
+  else if (openPersonHash()) { /* person page */ }
+  else if (openFuHash()) { /* follow-up view */ }
+  else if (id) select(id);
+  connectLive();
+  setInterval(() => refresh(), 10_000); // safety net if the live connection drops
+  setInterval(() => { renderClock(); if (state.status && state.tab !== 'inbox' && state.tab !== 'followups') { renderList(); if (!state.person) renderDetail(false); } }, 500); // countdowns
+})();
+</script>
+</body>
+</html>

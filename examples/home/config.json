@@ -1,0 +1,71 @@
+{
+  "owner": {
+    "name": "Alice Example",
+    "timezone": "Europe/Prague",
+    "locale": "en-US",
+    "ownAddresses": ["alice.private@example.org"],
+    "formSenders": ["robot@acme.example"]
+  },
+  "settings": {
+    "QUEUE_DELAY_MIN": "5",
+    "QUEUE_DELAY_MAX": "15",
+    "BACKUP_KEEP": "14"
+  },
+  "signatures": {
+    "acme": "signatures/acme"
+  },
+  "mailboxes": {
+    "work": {
+      "address": "alice@acme.example",
+      "label": "Acme",
+      "smtpHost": "smtp.acme.example",
+      "imapHost": "imap.acme.example",
+      "signature": "acme"
+    },
+    "support": {
+      "address": "support@acme.example",
+      "label": "Acme support",
+      "imapHost": "imap.acme.example",
+      "send": false,
+      "replyFrom": "work",
+      "pollSeconds": 900
+    },
+    "home": {
+      "address": "alice@mail.example",
+      "label": "Private",
+      "provider": "icloud",
+      "profile": "personal"
+    }
+  },
+  "profiles": {
+    "acme": {
+      "label": "Acme",
+      "description": "Alice's company Acme: customers, partners and support",
+      "mailboxes": ["work", "support"],
+      "sendFrom": ["work"],
+      "repos": ["~/code/acme", "~/code/acme-*"],
+      "signature": "acme",
+      "match": { "domains": ["acme.example"] },
+      "aliases": ["acme-mail"]
+    },
+    "personal": {
+      "label": "Personal",
+      "description": "Alice's private mail: family, friends, bills",
+      "mailboxes": ["home"],
+      "sendFrom": ["home"],
+      "signature": null,
+      "triage": false
+    },
+    "garden": {
+      "label": "Garden club",
+      "description": "The community garden club Alice runs on the side",
+      "mailboxes": ["home"],
+      "sendFrom": ["home"],
+      "signature": null,
+      "match": { "to": ["garden@mail.example"], "domains": ["garden-club.example"], "keywords": ["garden", "allotment"] }
+    }
+  },
+  "cliAliases": { "garden-mail": "garden" },
+  "skill": { "triggers": ["acme mail", "draft an acme email", "garden club mail"] },
+  "install": { "legacy": { "launchdLabels": [], "skills": [], "cliLinks": [], "dataDirs": [] } }
+}

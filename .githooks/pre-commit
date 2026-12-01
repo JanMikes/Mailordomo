@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Blocks commits that would leak credentials, private mail data or private strings.
+# Enable with: git config core.hooksPath .githooks
+#
+# Checks the staged changes (added lines and file names) for:
+#   1. forbidden paths: .env files, data folders, *.eml, build/, .claude/, backups, a home copied into the repo
+#   2. the mailbox passwords: from <home>/.env (and a legacy repo .env), and the Keychain entries of the
+#      mailboxes in <home>/config.json (service "mailordomo"; MAILORDOMO_KEYCHAIN=0 skips them)
+#   3. <home>/denylist.txt: private strings (names, addresses, customers, domains), one per line, "#"
+#      comments, matched case-insensitively. An added line containing "denylist:allow" is exempt.
+#   4. anything that looks like a credential assignment
+# The home is MAILORDOMO_HOME, default ~/Library/Application Support/Mailordomo. Secrets are compared in
+# memory and never printed or passed as an argument; a finding names only the file and the rule.
+# Written for bash 3.2 (macOS /bin/bash).
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+home="${MAILORDOMO_HOME:-$HOME/Library/Application Support/Mailordomo}"
+fail=0
+
+files="$(git diff --cached --name-only --diff-filter=ACMR)"
+[[ -z "$files" ]] && exit 0
+
+# 1. Forbidden paths
+while IFS= read -r file; do
+  [[ -z "$file" ]] && continue
+  case "$file" in
+    .env | .env.* | */.env | */.env.* | \
+    data/* | */data/mails/* | */data/cache/* | */data/attachments/* | *.eml | \
+    build/* | .claude/* | */.claude/* | \
+    mailordomo-*.tar.gz | */mailordomo-*.tar.gz | \
+    config.json | denylist.txt | */denylist.txt)
+      echo "pre-commit: refusing to commit '$file' (credentials, private mail data or a private config)" >&2
+      fail=1 ;;
+  esac
+done <<< "$files"
+
+added="$(git diff --cached -U0 --diff-filter=ACMR | grep '^+' | grep -v '^+++' || true)"
+
+# Which staged files contain a value (for the message; the value itself is never printed).
+files_with() {
+  local needle="$1" f text
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    text="$(git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' || true)"
+    [[ "$text" == *"$needle"* ]] && printf '  %s\n' "$f" >&2
+  done <<< "$files"
+}
+
+# 2a. Passwords from .env files (the home's, and a legacy one in the repo)
+check_env_file() {
+  local envfile="$1" key value
+  [[ -f "$envfile" ]] || return 0
+  while IFS='=' read -r key value || [[ -n "$key" ]]; do
+    key="${key#export }"
+    [[ "$key" =~ ^(PASSWORD|SMTP_PASS|MAILBOX_[A-Z0-9_]+_(PASSWORD|SMTP_PASS))$ ]] || continue
+    value="${value%$'\r'}"
+    value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
+    [[ ${#value} -ge 4 ]] || continue
+    if [[ "$added" == *"$value"* ]]; then
+      echo "pre-commit: staged changes contain the value of $key from $envfile, in:" >&2
+      files_with "$value"
+      fail=1
+    fi
+  done < "$envfile"
+}
+check_env_file "$home/.env"
+check_env_file "$root/.env"
+
+# 2b. Passwords in the Keychain, for every mailbox in config.json
+if [[ ! -f "$home/config.json" ]]; then
+  echo "pre-commit: warning: no $home/config.json, so Keychain passwords aren't checked" >&2
+elif [[ "${MAILORDOMO_KEYCHAIN:-1}" != "0" ]] && command -v security >/dev/null 2>&1; then
+  if ! ids="$(node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); for (const id of Object.keys(c.mailboxes || {})) console.log(id);' "$home/config.json" 2>/dev/null)"; then
+    echo "pre-commit: warning: can't read the mailboxes from $home/config.json (node missing or invalid JSON); Keychain passwords aren't checked" >&2
+    ids=""
+  fi
+  while IFS= read -r id; do
+    [[ -z "$id" ]] && continue
+    secret="$(security find-generic-password -s mailordomo -a "$id" -w 2>/dev/null || true)"
+    [[ ${#secret} -ge 4 ]] || continue
+    if [[ "$added" == *"$secret"* ]]; then
+      echo "pre-commit: staged changes contain the Keychain password of mailbox $id, in:" >&2
+      files_with "$secret"
+      fail=1
+    fi
+  done <<< "$ids"
+  secret=""
+fi
+
+# 3. Private strings from the denylist (case-insensitive, fixed strings; checked without printing them)
+denylist="$home/denylist.txt"
+if [[ ! -f "$denylist" ]]; then
+  echo "pre-commit: warning: no $denylist, so private strings aren't checked (one per line, # comments)" >&2
+else
+  checked="$(grep -v 'denylist:allow' <<< "$added" || true)"
+  checked="$checked"$'\n'"$files"
+  # Fast path: one grep over all entries (a denylist has thousands); the per-entry loop below only runs
+  # when something matched, to say which line and which files.
+  patterns="$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$denylist")"
+  if [[ -z "$patterns" ]] || ! grep -qiF -f <(printf '%s\n' "$patterns") <<< "$checked"; then
+    denylist_clean=1
+  fi
+  patterns=""
+  n=0
+  [[ -n "${denylist_clean:-}" ]] || while IFS= read -r entry || [[ -n "$entry" ]]; do
+    n=$((n + 1))
+    entry="${entry%$'\r'}"
+    # trim
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
+    [[ -z "$entry" || "$entry" == \#* ]] && continue
+    if grep -qiF -f <(printf '%s\n' "$entry") <<< "$checked"; then
+      echo "pre-commit: staged changes contain the private string on line $n of $denylist, in:" >&2
+      while IFS= read -r f; do
+        [[ -z "$f" ]] && continue
+        text="$f"$'\n'"$(git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' | grep -v 'denylist:allow' || true)"
+        grep -qiF -f <(printf '%s\n' "$entry") <<< "$text" && printf '  %s\n' "$f" >&2
+      done <<< "$files"
+      fail=1
+    fi
+  done < "$denylist"
+  entry=""
+fi
+
+# 4. Any non-empty password-looking assignment
+if grep -qE '(PASSWORD|SMTP_PASS|_TOKEN|API_KEY|SECRET)[[:space:]]*[=:][[:space:]]*["'\'']?[^[:space:]"'\''#]{4,}' <<< "$added"; then
+  echo "pre-commit: staged changes look like they contain a credential assignment:" >&2
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' |
+      grep -oE '[A-Za-z_]*(PASSWORD|SMTP_PASS|_TOKEN|API_KEY|SECRET)[[:space:]]*[=:][[:space:]]*["'\'']?[^[:space:]"'\''#]{4,}' |
+      sed -E "s|[=:].*|=****|; s|^|  $f: |" >&2
+  done <<< "$files"
+  fail=1
+fi
+
+if [[ $fail -ne 0 ]]; then
+  echo "pre-commit: commit blocked. Remove the finding from the staged changes and commit again." >&2
+fi
+exit $fail
