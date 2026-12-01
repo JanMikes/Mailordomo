@@ -77,9 +77,18 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
   TypeScript is allowed: no enums, namespaces or constructor parameter properties. `pnpm typecheck`
   enforces this (`erasableSyntaxOnly`). Imports use explicit `.ts` extensions.
 - Production: launchd agent `com.mailordomo.server` (installed by `scripts/install.sh`, env
-  `MAILORDOMO_HOME`). Restart after code changes:
-  `launchctl kickstart -k gui/$(id -u)/com.mailordomo.server`. Logs: `<home>/data/logs/server.log`.
-  Re-run `install.sh` after changing CLI aliases, skill triggers, `<home>/skill/` or the skill template.
+  `MAILORDOMO_HOME`), started at login and restarted by launchd if it dies; it runs this checkout
+  directly and doesn't watch files. Logs: `<home>/data/logs/server.log`. What a change needs:
+  - `src/**` or `<home>/config.json` (loaded once at start): a restart,
+    `launchctl kickstart -k gui/$(id -u)/com.mailordomo.server`. After a committed, verified change
+    to `src/`, restart it yourself, but only when `mailordomo status` shows no mail `sending` (a
+    restart mid-send marks it failed, see `Queue.recover()`). Then check `curl -s localhost:4580/ -o
+    /dev/null -w '%{http_code}'` is 200 and the log shows no new errors.
+  - `public/index.html` and the other UI files: read on every request, a page reload is enough.
+  - `bin/mailordomo.ts`: nothing, every CLI call is a new process.
+  - `<home>/profiles/<id>/context.md`, `triage.md`, `<home>/signatures/`: read when used, nothing.
+  - CLI aliases, skill triggers, `<home>/skill/` or the skill template: re-run `scripts/install.sh`
+    (renders the skill and links; it also restarts the server).
 - Development, never touching the real queue, data, Keychain or backups — a scratch home and port 4581:
   ```bash
   mkdir -p /tmp/mailordomo-dev && cp -R examples/home/. /tmp/mailordomo-dev/
