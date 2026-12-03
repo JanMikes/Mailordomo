@@ -47,12 +47,19 @@ Do that only when the user says so.
   greeting plus the first name, typically). The signature (name, title, logo, website) is appended
   automatically; don't type it.
 - Write in the recipient's language (or the profile's default language), in the tone the user asked for.
+- **No greeting in a quick back-and-forth.** When the user and this person have already exchanged mail
+  within the last few hours (either direction: their mail came in, or the user wrote them, a few hours
+  ago or less), start straight with the text: no "Hi Alice," line. A greeting on every mail of a
+  near-realtime conversation reads unnatural. Check the dates in `mailordomo thread` / `person` (the
+  draft notes show when the user last mailed them). This overrides a greeting the profile's
+  `context.md` asks for; the closing line stays. A first mail of the day, or one after a longer pause,
+  gets the greeting as usual.
 - **Humanize the body before it goes in.** Before `draft`, `reply` or an `update` that changes the body
   (batch bodies too), read the body through the `humanizer` skill and put only its final text in the
   mail. If that skill isn't installed, check the body for the same AI patterns yourself. Edit in the
   mail's own language, never translate, and keep that language's punctuation (e.g. „…“ quotes, an
   en dash in ranges). Cut and reword only: add no facts or details, and keep every fact, name, number,
-  date and promise, the greeting and the closing line. The profile's `context.md` wins on tone,
+  date and promise, the greeting (or its absence) and the closing line. The profile's `context.md` wins on tone,
   sign-off and language; a sample mail in it is the voice to match. The `context` note isn't sent:
   leave it as it is.
 - Only queued/sent mails are locked; drafts and failed mails can be edited. Editing a failed mail moves
@@ -233,7 +240,7 @@ user explained the size limit in March").
   into #31 (`mailordomo update 31 --body … --covers "<this message>"`), unless they truly don't belong
   together.
 - *The user last mailed them N min / hours ago* → write as a follow-on of that mail: no fresh
-  introduction, no repeated greeting, and no cheesy "hi again". Refer to it naturally if it helps ("one
+  introduction, no greeting (see "No greeting in a quick back-and-forth"), and no cheesy "hi again". Refer to it naturally if it helps ("one
   more thing to my earlier mail: …"). Check what it said (`mailordomo person`, or `show <id>`) so you
   don't repeat or contradict it.
 - *The user's note* → it's what the user knows about them (who they are, tone, language, deals): follow it.
