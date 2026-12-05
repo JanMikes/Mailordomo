@@ -1,6 +1,7 @@
-// One `claude -p` run on the owner's subscription, with no tools: triage (classify.ts) and quick replies
-// (quickreply.ts) both use it. The model only ever answers with JSON for a given schema; what it may do
-// is decided by the caller from that answer, never by the model.
+// One `claude -p` run on the owner's subscription, locked down: triage (classify.ts) runs it with no tools
+// at all, quick replies (quickreply.ts) with read-only ones (Read/Grep/Glob in the profile's repos, and
+// Mailordomo's read-only mail tools). The model only ever answers with JSON for a given schema; what
+// happens with that answer is decided by the caller, never by the model.
 import { spawn, type ChildProcess } from 'node:child_process';
 
 /** The CLI failed (not the input): not logged in, rate limited, timed out, an unknown session. */
@@ -26,6 +27,25 @@ export interface ClaudeRun {
   name?: string;
   /** Called with the child right after it starts, so the caller can kill it (cancel, shutdown). */
   onSpawn?: (child: ChildProcess) => void;
+  /** Read-only tools for the run; none: no tools at all. */
+  readOnly?: ReadOnlyTools;
+}
+
+/**
+ * What a read-only run may use. `--tools` limits the built-in tools to these; `--permission-mode
+ * dontAsk` denies everything not allowed (reads outside the working directories included), with
+ * nobody there to ask; `--setting-sources ""` means no allow rules of the owner's apply.
+ */
+export interface ReadOnlyTools {
+  /** Built-in tools, read-only ones only (e.g. Read, Grep, Glob). */
+  builtin: ('Read' | 'Grep' | 'Glob')[];
+  /** More directories the tools may read (--add-dir), besides the cwd. */
+  addDirs: string[];
+  /** Deny rules (e.g. secret files), which win over everything. */
+  deny: string[];
+  /** MCP servers (--mcp-config JSON) and the tools allowed from them (e.g. "mcp__mailordomo"). */
+  mcpConfig?: object;
+  allow: string[];
 }
 
 export interface ClaudeResult {
@@ -56,11 +76,22 @@ export function claudeArgs(run: Omit<ClaudeRun, 'bin' | 'prompt' | 'cwd' | 'time
     '--output-format', 'json',
     '--json-schema', JSON.stringify(run.schema),
     '--system-prompt', run.system,
-    '--tools', '',
+    '--tools', run.readOnly ? run.readOnly.builtin.join(',') : '',
     '--strict-mcp-config',
+    ...(run.readOnly
+      ? [
+          '--permission-mode', 'dontAsk',
+          ...(run.readOnly.mcpConfig ? ['--mcp-config', JSON.stringify(run.readOnly.mcpConfig)] : []),
+          ...(run.readOnly.allow.length ? ['--allowedTools', run.readOnly.allow.join(',')] : []),
+          ...(run.readOnly.deny.length ? ['--disallowedTools', run.readOnly.deny.join(',')] : []),
+          ...run.readOnly.addDirs.flatMap((d) => ['--add-dir', d]),
+        ]
+      : []),
     '--setting-sources', '',
     '--disable-slash-commands',
-    '--safe-mode',
+    // --safe-mode also turns off MCP servers, so only a run without tools gets it (no CLAUDE.md, plugins
+    // or hooks); a read-only run has none of those either through --setting-sources "".
+    ...(run.readOnly ? [] : ['--safe-mode']),
     ...(run.resume ? ['--resume', run.resume] : run.sessionId ? ['--session-id', run.sessionId] : ['--no-session-persistence']),
     ...(run.name && !run.resume ? ['--name', run.name] : []),
   ];

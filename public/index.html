@@ -1639,7 +1639,7 @@ function renderInboxDetail() {
           <div class="ask">
             <label for="claudeNotes">What should the reply say? <span>optional, goes into the prompt for Claude</span></label>
             <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
-            ${qrOn() ? `<div class="qr-row">${qrPresetHtml()}<button class="primary" data-iact="quick" title="Claude writes the reply from your note (it can't run anything); you review the draft before it's sent">Quick reply <kbd>Q</kbd></button><span class="hint">⌘↩ in the note · for anything bigger, Copy for Claude</span></div><div class="qr-status"></div>` : ''}
+            ${qrOn() ? `<div class="qr-row">${qrPresetHtml()}<button class="primary" data-iact="quick" title="Claude reads the conversation, their history and the profile's repos (read-only) and writes the reply from your note; you review the draft before it's sent">Quick reply <kbd>Q</kbd></button><span class="hint">⌘↩ in the note · for anything bigger, Copy for Claude</span></div><div class="qr-status"></div>` : ''}
           </div>
           <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span></div>
           <div class="inbox-thread"></div>
@@ -1750,8 +1750,8 @@ $('detail').addEventListener('input', (e) => {
 });
 
 // ---------- quick reply ----------
-// Claude writes a reply from the owner's note (src/quickreply.ts): it gets the conversation as data, has no
-// tools, and only returns text; the server makes the draft, which is reviewed and approved as usual.
+// Claude writes a reply from the owner's note (src/quickreply.ts): "Copy for Claude" in read-only mode (mail
+// and repos, no writes), it only returns text; the server makes the draft, reviewed and approved as usual.
 // "Tell Claude…" on a reply draft changes it, continuing the same Claude session.
 const qrOn = () => !!state.status?.quickReply?.enabled;
 const qrPresets = () => state.status?.quickReply?.presets ?? [];

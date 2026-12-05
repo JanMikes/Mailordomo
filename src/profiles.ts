@@ -4,7 +4,7 @@
 // the server's store and the routing overrides in <data>/routing.json.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Config, MailboxConfig, ProfileConfig } from './configload.ts';
+import { expandPath, type Config, type MailboxConfig, type ProfileConfig } from './configload.ts';
 import type { Mail } from './store.ts';
 
 /** The parts of the configuration the rules need. */
@@ -264,4 +264,17 @@ export function readContext(home: string, world: World, id: string): { path: str
   if (!stat.isFile()) throw new ProfileError(`${file} is not a file`);
   if (stat.size > CONTEXT_MAX_BYTES) throw new ProfileError(`${file} is larger than ${CONTEXT_MAX_BYTES / 1024} KB`);
   return { path: file, text: fs.readFileSync(real, 'utf8') };
+}
+
+/** A profile's repos as absolute paths: `~` and relative paths expanded (against the home), globs replaced by the directories they match now. */
+export function repoPaths(repos: string[], home: string): string[] {
+  return [...new Set(repos.flatMap((r) => {
+    const full = expandPath(r, home);
+    if (!/[*?[{]/.test(full)) return [full];
+    try {
+      return fs.globSync(full).filter((p) => fs.statSync(p).isDirectory()).map((p) => path.resolve(p));
+    } catch {
+      return [];
+    }
+  }))];
 }

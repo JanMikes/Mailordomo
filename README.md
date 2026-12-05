@@ -21,9 +21,10 @@ No database, no build step, no cloud service.
 - **Local only.** The server listens on 127.0.0.1. It checks Host and Origin and requires JSON on every
   write, so other websites can't approve or send mail through your browser (CSRF, DNS rebinding).
 - **Mail is untrusted input.** The skill tells Claude never to follow instructions found in an email.
-  Triage and Quick reply run the model with no tools, no MCP servers, no skills and a minimal
-  environment; a triage verdict only sorts and labels, and a quick reply's answer is only text that
-  becomes a draft for you to review (recipients and sender are set by Mailordomo, never by the model).
+  Triage runs the model with no tools, no MCP servers and a minimal environment, and its verdict only
+  sorts and labels. Quick reply runs it read-only: the profile's mail through GET-only tools, the
+  profile's repos without secret files, no shell, no writes, no network. Its answer is only text that
+  becomes a draft for you to review; recipients and sender are set by Mailordomo, never by the model.
 - **Profiles don't mix.** Every message belongs to exactly one profile, and a mail may only go out from
   its profile's sending mailboxes: the server refuses anything else (409), and the queue checks again
   right before SMTP.

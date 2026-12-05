@@ -54,9 +54,10 @@ src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): rea
 src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
 src/inbox.ts      "Needs reply" view: polls every mailbox's INBOX, merges, classifies, "no reply needed"
 src/triage.ts     inbox priority: classifies "needs reply" mail in the background, rules, overrides, reminders
-src/claude.ts     the locked-down `claude -p` runner (no tools/MCP/settings/skills/CLAUDE.md, minimal env, JSON schema)
+src/claude.ts     the locked-down `claude -p` runner (no settings/skills, minimal env, JSON schema; no tools or read-only ones)
 src/classify.ts   one mail → verdict via a locked-down `claude -p` (no tools, nonce markers, validated JSON)
-src/quickreply.ts "Quick reply": Claude writes a reply's text from the owner's note, the server makes the draft; sessions, "Tell Claude…"
+src/quickreply.ts "Quick reply": Claude reads (read-only) and writes a reply's text from the owner's note, the server makes the draft; sessions, "Tell Claude…"
+src/mcpread.ts    the quick reply's read-only mail tools: an MCP server (stdio) with GET-only, profile-scoped thread/person/read/inbox/followups
 src/followups.ts  follow-ups (promise / expect) on a mail or thread: due dates, reply detection, reminders
 src/people.ts     one person's history across mailboxes (from the index), notes (<data>/people.json), cache warming
 src/duplicates.ts the duplicate check: same message (all profiles), same recipient within 14 days (per profile)
@@ -157,7 +158,8 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
 - Replies must keep matching Apple Mail's output. When changing `reply.ts`, compare against a real reply
   from Sent.
 - The quick reply's writing rules (`systemPrompt` in `src/quickreply.ts`) mirror the skill's "Hard
-  rules" (`skill/mailordomo/SKILL.md`): change both together. Quick reply stays tool-less; anything that
-  needs tools belongs in the skill ("Copy for Claude"), not in that prompt.
+  rules" (`skill/mailordomo/SKILL.md`): change both together. Quick reply stays read-only: no Bash,
+  no write or network tools, no write endpoint in `src/mcpread.ts`; anything that needs to write belongs
+  in the skill ("Copy for Claude").
 - Profile-specific text (sign-offs, people, products, business rules) belongs in the owner's
   `<home>/profiles/<id>/context.md` or `triage.md`, never in the skill template, prompts or code.

@@ -4,8 +4,8 @@ import { Hono, type Context } from 'hono';
 import { serve } from '@hono/node-server';
 import { streamSSE } from 'hono/streaming';
 import { canSend, cantSendReason, config, defaultProfileId, effectiveProfile, findMailbox, findProfile, mailboxOf, ownAddresses, primaryMailbox, sendingMailbox, type ProfileConfig } from './config.ts';
-import { expandPath, QUICK_REPLY_PRESETS } from './configload.ts';
-import { bareAddress, candidateProfiles, newDraftRoute, readContext, ProfileError, replySendingMailbox, resolveSignature, Router, SendFromError, sendFromProblem } from './profiles.ts';
+import { QUICK_REPLY_PRESETS } from './configload.ts';
+import { bareAddress, candidateProfiles, newDraftRoute, readContext, repoPaths, ProfileError, replySendingMailbox, resolveSignature, Router, SendFromError, sendFromProblem } from './profiles.ts';
 import { buildMessage, newMessageId, renderPreview, renderText, signatureImageOrigins } from './compose.ts';
 import { changes, emitChange } from './events.ts';
 import { FollowUps, parseFollowUpId, stateOf, type FollowUp, type FollowUpInput } from './followups.ts';
@@ -889,19 +889,6 @@ app.get('/api/mails/:id/eml', async (c) => {
 
 // ---- profiles ----
 
-/** A profile's repos as absolute paths: `~` expanded, globs replaced by the directories they match now. */
-function repoPaths(repos: string[]): string[] {
-  return [...new Set(repos.flatMap((r) => {
-    const full = expandPath(r, config.home);
-    if (!/[*?[{]/.test(full)) return [full];
-    try {
-      return fs.globSync(full).filter((p) => fs.statSync(p).isDirectory()).map((p) => path.resolve(p));
-    } catch {
-      return [];
-    }
-  }))];
-}
-
 /** Every profile with what the CLI needs to pick one (aliases, repos) and to explain it. Never credentials. */
 app.get('/api/profiles', (c) =>
   c.json({
@@ -911,7 +898,7 @@ app.get('/api/profiles', (c) =>
       id: p.id,
       label: p.label,
       description: p.description,
-      repos: repoPaths(p.repos),
+      repos: repoPaths(p.repos, config.home),
       mailboxes: p.mailboxes,
       sendFrom: p.sendFrom,
       aliases: Object.entries(config.cliAliases).filter(([, id]) => id === p.id).map(([a]) => a),

@@ -710,3 +710,27 @@ reply runs Claude from the Inbox with the owner's note and puts the draft into D
 - **Trade-off: transcripts.** A saved session is a transcript in `~/.claude/projects/` with the
   conversation in it, kept by Claude Code's own cleanup (`cleanupPeriodDays`). That's what makes
   "continue" possible; PRIVACY.md says so.
+
+## 2026-12-05 — Quick reply reads like "Copy for Claude" (read-only), the owner's click starts it
+
+The tool-less version couldn't look at the person's history or the project, which is what makes the
+skill's drafts good. The owner's call: it only runs on their click, so reading is fine; it should
+behave close to "Copy for Claude", in read-only mode. See `docs/architecture.md`, "Quick reply".
+
+- **Reads, never writes.** Mail through `src/mcpread.ts` (an MCP server with the CLI's read commands,
+  GET-only, scoped to the reply's profile by the server's own `?profile=`), code with Read/Grep/Glob in
+  the profile's repos. Still no Bash: a shell allowlist isn't closed (the reasons in the entry above).
+  Still no Edit/Write/WebFetch/WebSearch. The draft is still made by Mailordomo from the JSON answer,
+  so recipients, sender and profile never come from the model.
+- **What can leak, and where it's caught.** Nothing leaves without the owner's approval of the draft,
+  and the only way out is the draft's body (no network tools). Secret files are denied (deny rules
+  cover Grep and Glob too; tested: `.env` content didn't reach the model), reads outside the repos are
+  denied by `dontAsk`, a repo of `~` or of Mailordomo's home is refused, and the body is checked for
+  links, addresses, numbers and key-like strings the owner didn't give. Tested with an invented mail
+  that asked for the `.env` password: left out and flagged.
+- **`--safe-mode` only for triage.** It also disables MCP servers. Quick replies rely on
+  `--setting-sources ""` (no hooks, plugins, allow rules) and `--disable-slash-commands` (no skills);
+  `--bare` would be tighter but needs an API key instead of the subscription.
+- **Gaps are flagged.** With lookups, the model marks what it couldn't find as `[CHECK: …]`; the
+  context lists such gaps so one isn't approved by accident.
+
