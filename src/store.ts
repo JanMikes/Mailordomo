@@ -70,6 +70,15 @@ export const ATTACHMENTS_WARN_BYTES = 10 * 1024 * 1024;
 /** Hard limit for all attachments of one mail (base64 makes the message about a third bigger). */
 export const ATTACHMENTS_MAX_BYTES = 25 * 1024 * 1024;
 
+/** A quick reply's Claude session (src/quickreply.ts), so the draft can be changed by continuing it. */
+export interface QuickReplySession {
+  session: string;
+  /** Where the session ran: the profile's repo, so `claude --resume` from there lists it. */
+  cwd: string;
+  /** The model and effort it last ran with (QUICK_REPLY_PRESETS id). */
+  preset: string;
+}
+
 export interface Mail {
   id: number;
   status: Status;
@@ -114,6 +123,8 @@ export interface Mail {
   sentFolder?: { status: 'pending' | 'ok' | 'failed' | 'skipped'; folder?: string; error?: string; retryable?: boolean };
   /** Steps after sending that failed (Sent copy, \Answered, archive) are tried again in the background: tries so far, and when the next one runs. */
   afterSend?: { tries: number; retryAt?: string };
+  /** Made or changed by a quick reply: its Claude session. */
+  quickReply?: QuickReplySession;
   events: MailEvent[];
 }
 

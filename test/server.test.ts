@@ -199,3 +199,26 @@ describe('routing', () => {
     assert.deepEqual(stored, { messages: { '<a@b.example>': 'side' }, senders: {} });
   });
 });
+
+describe('quick replies API', () => {
+  it('is off on a dry-run instance unless QUICK_REPLY=1, and says so; the presets are in the status', async () => {
+    const { data } = await api('GET', '/api/status');
+    assert.equal(data.quickReply.enabled, false);
+    assert.equal(data.quickReply.preset, 'opus-low');
+    assert.ok(data.quickReply.presets.some((p: { id: string }) => p.id === 'opus-medium'));
+    assert.equal(data.quickReply.running, 0);
+    const off = await api('POST', '/api/quick-replies', { ref: '<a@b.example>', notes: 'Thanks' });
+    assert.equal(off.status, 409);
+    assert.match(off.data.error, /Quick replies are off/);
+    assert.deepEqual((await api('GET', '/api/quick-replies')).data, { runs: [] });
+  });
+
+  it('validates the request before anything runs', async () => {
+    assert.equal((await api('POST', '/api/quick-replies', { ref: '<a@b.example>', to: 'eve@example.com' })).status, 400, 'no recipients from the client');
+    assert.equal((await api('POST', '/api/quick-replies', { notes: 'x' })).status, 400, 'a ref is needed');
+    assert.equal((await api('POST', '/api/mails/50/quick-reply', { instruction: 'shorter', body: 'x' })).status, 400);
+    assert.equal((await api('POST', '/api/quick-replies/nope/cancel', {})).status, 404);
+    const res = await fetch(`${base}/api/quick-replies`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' });
+    assert.equal(res.status, 415, 'mutating routes stay JSON-only');
+  });
+});

@@ -54,7 +54,9 @@ src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): rea
 src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
 src/inbox.ts      "Needs reply" view: polls every mailbox's INBOX, merges, classifies, "no reply needed"
 src/triage.ts     inbox priority: classifies "needs reply" mail in the background, rules, overrides, reminders
+src/claude.ts     the locked-down `claude -p` runner (no tools/MCP/settings/skills/CLAUDE.md, minimal env, JSON schema)
 src/classify.ts   one mail → verdict via a locked-down `claude -p` (no tools, nonce markers, validated JSON)
+src/quickreply.ts "Quick reply": Claude writes a reply's text from the owner's note, the server makes the draft; sessions, "Tell Claude…"
 src/followups.ts  follow-ups (promise / expect) on a mail or thread: due dates, reply detection, reminders
 src/people.ts     one person's history across mailboxes (from the index), notes (<data>/people.json), cache warming
 src/duplicates.ts the duplicate check: same message (all profiles), same recipient within 14 days (per profile)
@@ -88,8 +90,10 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
   - `src/**` or `<home>/config.json` (loaded once at start): a restart,
     `launchctl kickstart -k gui/$(id -u)/com.mailordomo.server`. After a committed, verified change
     to `src/`, restart it yourself, but only when `mailordomo status` shows no mail `sending` (a
-    restart mid-send marks it failed, see `Queue.recover()`). Then check `curl -s localhost:4580/ -o
-    /dev/null -w '%{http_code}'` is 200 and the log shows no new errors.
+    restart mid-send marks it failed, see `Queue.recover()`) and `/api/status` shows
+    `quickReply.running` 0 (a restart kills a running quick reply; nothing is lost but the owner's
+    wait). Then check `curl -s localhost:4580/ -o /dev/null -w '%{http_code}'` is 200 and the log shows
+    no new errors.
   - `public/index.html` and the other UI files: read on every request, a page reload is enough.
   - `bin/mailordomo.ts`: nothing, every CLI call is a new process.
   - `<home>/profiles/<id>/context.md`, `triage.md`, `<home>/signatures/`: read when used, nothing.
@@ -102,9 +106,10 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
   MAILORDOMO_URL=http://localhost:4581 bin/mailordomo.ts …
   ```
   Never use the production port (4580). Delete the scratch home when done.
-- Triage and backups are off on a dry-run instance. `TRIAGE=1` turns triage on there (it sends real mail
-  to the model and uses the owner's subscription: keep it to what the test needs); `BACKUP=1` needs a
-  `BACKUP_DIR` of its own, or it would write into the real backup folder.
+- Triage, quick replies and backups are off on a dry-run instance. `TRIAGE=1` / `QUICK_REPLY=1` turn
+  them on there (they send real mail to the model and use the owner's subscription: keep it to what the
+  test needs, and use a fake `CLAUDE_BIN` for UI work); `BACKUP=1` needs a `BACKUP_DIR` of its own, or
+  it would write into the real backup folder.
 - A dev home pointing at real mailboxes builds its own header index and message cache under its data
   folder (a copy of real mail): delete it when done. `<data>/cache/` is as private as `<data>/mails/`:
   never commit, paste or print it. Mailbox commands (`inbox`, `read`, `thread`) read the real mailbox
@@ -151,5 +156,8 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
   commands inside a `fetch()` loop either (imapflow deadlocks); collect first, then download.
 - Replies must keep matching Apple Mail's output. When changing `reply.ts`, compare against a real reply
   from Sent.
+- The quick reply's writing rules (`systemPrompt` in `src/quickreply.ts`) mirror the skill's "Hard
+  rules" (`skill/mailordomo/SKILL.md`): change both together. Quick reply stays tool-less; anything that
+  needs tools belongs in the skill ("Copy for Claude"), not in that prompt.
 - Profile-specific text (sign-offs, people, products, business rules) belongs in the owner's
   `<home>/profiles/<id>/context.md` or `triage.md`, never in the skill template, prompts or code.

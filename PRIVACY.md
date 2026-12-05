@@ -24,7 +24,10 @@ repository.
 - **Anthropic (Claude)**, only through Claude Code under your own account: when you ask Claude to read,
   summarise or draft mail, the mail it reads goes to the model as part of that session, and the optional
   inbox triage sends new inbox mail (sender, subject, text) to the model to sort it (it can be turned off
-  globally or per profile). See Anthropic's terms for how that data is handled.
+  globally or per profile). A Quick reply, when you click it, sends that conversation (within its
+  profile) and your note to the model; Claude Code keeps it as a session transcript on your Mac
+  (`~/.claude/projects/`), so the draft can be changed later, until Claude Code's own cleanup removes
+  it. See Anthropic's terms for how that data is handled.
 - **Backups**: a daily archive of the home folder (without caches, logs and `.env`) goes to the folder
   you set as `BACKUP_DIR`, by default your iCloud Drive.
 

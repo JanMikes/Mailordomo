@@ -21,8 +21,9 @@ No database, no build step, no cloud service.
 - **Local only.** The server listens on 127.0.0.1. It checks Host and Origin and requires JSON on every
   write, so other websites can't approve or send mail through your browser (CSRF, DNS rebinding).
 - **Mail is untrusted input.** The skill tells Claude never to follow instructions found in an email.
-  Triage runs the model with no tools, no MCP servers and a minimal environment, and its verdict only
-  sorts and labels.
+  Triage and Quick reply run the model with no tools, no MCP servers, no skills and a minimal
+  environment; a triage verdict only sorts and labels, and a quick reply's answer is only text that
+  becomes a draft for you to review (recipients and sender are set by Mailordomo, never by the model).
 - **Profiles don't mix.** Every message belongs to exactly one profile, and a mail may only go out from
   its profile's sending mailboxes: the server refuses anything else (409), and the queue checks again
   right before SMTP.
@@ -180,7 +181,9 @@ inbox?"*. The skill drafts, shows you the ids and review links, and never approv
 - **A** approves the selected draft and jumps to the next one, **E** edits it, **J/K** move,
   **X** marks drafts for bulk approval. **U** stops a mail during the undo window.
 - **Inbox** lists conversations that still need your reply, newest message each, with triage badges;
-  **Copy for Claude** (C) turns one into a prompt; **Mark as done** (D) archives it.
+  **Copy for Claude** (C) turns one into a prompt; **Quick reply** (Q) has Claude write a short reply
+  from your note right there (the draft appears in Drafts; "Tell Claude…" on the draft changes it);
+  **Mark as done** (D) archives it.
 - **Follow-ups** shows what's due or answered; you get a notification when one is due.
 
 CLI reference: `mailordomo help`.
@@ -204,7 +207,8 @@ MAILORDOMO_URL=http://localhost:4581 ./bin/mailordomo.ts status
 ```
 
 A dry run builds and "sends" messages without touching SMTP, and doesn't move or flag mail; triage and
-backups are off there unless turned on (`TRIAGE=1`, `BACKUP=1` with a `BACKUP_DIR` of its own). Use a
+backups are off there unless turned on (`TRIAGE=1`, `BACKUP=1` with a `BACKUP_DIR` of its own), and
+so is Quick reply (`QUICK_REPLY=1`, with `CLAUDE_BIN` pointing at a fake for UI work). Use a
 separate home and port so a running instance isn't touched. Mailbox commands still read real IMAP
 when the dev home has real mailboxes and passwords. Docs, tests and commits use made-up people only
 (Alice Example, `acme.example`). `docs/architecture.md` explains how it works, `docs/decisions.md` why,

@@ -674,3 +674,39 @@ from a stored refresh token.
   up" at startup still needs a restart, like a new password.
 - **Errors carry only Google's `error` code** (validated as `[a-z_]`), never a response body, token,
   code or secret.
+
+## 2026-12-05 — Quick reply: Claude writes the words, Mailordomo makes the draft
+
+"Copy for Claude" → paste into Claude Code → wait → close is too much for "glad to help, thanks". Quick
+reply runs Claude from the Inbox with the owner's note and puts the draft into Drafts. Details in
+`docs/architecture.md`, "Quick reply".
+
+- **No tools, not an agent in the repo.** The first idea was `claude -p` in the profile's repo with the
+  skill and a Bash allowlist for `mailordomo`. Rejected: the mail is untrusted input to an unattended
+  model. Loading the owner's settings brings their plugins, hooks, MCP servers and allow rules, so an
+  allowlist isn't closed; `Bash(mailordomo *)` alone reaches `--to/--cc/--bcc`, `--attach <any file>`,
+  `discard`, `route`, other profiles' mail, and a `MAILORDOMO_URL=…` prefix would point the CLI at
+  another host. Instead the run is locked down like triage (plus `--safe-mode` and
+  `--disable-slash-commands`, which triage now has too) and answers only `{body, note, resolves,
+  settledByThem, suspicious}`. Recipients, sender, subject, attachments and profile never come from the
+  model; the draft goes through `createDrafts`, the same code and checks as `POST /api/mails`.
+- **What's lost, on purpose:** repo lookups, the skill's person history and `covers`, follow-up
+  creation, the humanizer skill. The writing rules are in the prompt (kept in step with the skill's
+  Hard rules), with a short anti-AI-pattern list instead of the humanizer. Anything bigger is still
+  "Copy for Claude".
+- **The owner reviews; Mailordomo points at what to check.** Links, addresses and phone numbers in the
+  body that the owner didn't give are listed in the context (hosts only, so nothing there is
+  clickable); so is a mail that tries to instruct the model. Follow-ups that their message settles are
+  only pointed out, never closed by the model.
+- **Saved sessions, continued by id.** `--session-id` (we pick the UUID), stored on the draft;
+  `--resume <id>` for "Tell Claude…", for the next quick reply in the conversation, and for the owner's
+  terminal. `claude --continue` would pick the folder's latest session, not the conversation's. Resuming
+  works from any folder; the session runs in the profile's repo only so it's listed there. A revision
+  sends only the owner's instruction and the current text, never the mail again. If Claude Code has
+  cleaned the session up, a new one starts with everything in it.
+- **Presets, not free model names.** Opus at low effort by default (quick replies are short; a real
+  run took about 3–4 s); the dropdown offers Opus low/medium/high and Sonnet low/medium, validated on
+  the server. `QUICK_REPLY_PRESET` sets the default.
+- **Trade-off: transcripts.** A saved session is a transcript in `~/.claude/projects/` with the
+  conversation in it, kept by Claude Code's own cleanup (`cleanupPeriodDays`). That's what makes
+  "continue" possible; PRIVACY.md says so.

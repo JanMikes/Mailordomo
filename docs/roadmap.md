@@ -34,6 +34,12 @@ with the design choices made.
 - The follow-ups' morning summary joins the triage reminder (one recurring notification, not two).
 - A burst of bounces as its own alert (today each is only labelled "Delivery failure").
 
+## Quick reply (ideas)
+
+- Quick reply on a due follow-up (the nudge) and on the person view, not only on Inbox items.
+- Show the model's progress (stream-json) for slow runs; today it's a spinner.
+- Owner-approved follow-ups from a quick reply: the model suggests `expect`/`promise`, the owner ticks.
+
 ## Inbox follow-ups (ideas)
 
 - Pre-drafting: a scheduled `claude -p` run that drafts replies for new "needs reply" mail, for the

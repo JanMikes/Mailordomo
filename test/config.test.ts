@@ -101,6 +101,7 @@ describe('config.json', () => {
     ['legacy CLI link with a slash', (c) => Object.assign(c, { install: { legacy: { cliLinks: ['bin/old'] } } }), /install\.legacy\.cliLinks has an invalid command name/],
     ['legacy label of the new agent', (c) => Object.assign(c, { install: { legacy: { launchdLabels: ['com.mailordomo.server'] } } }), /install\.legacy\.launchdLabels has an invalid launchd label/],
     ['relative legacy data folder', (c) => Object.assign(c, { install: { legacy: { dataDirs: ['old/data'] } } }), /install\.legacy\.dataDirs has an invalid absolute path/],
+    ['unknown quick reply preset', (c) => Object.assign(c.settings, { QUICK_REPLY_PRESET: 'gpt-max' }), /QUICK_REPLY_PRESET must be one of opus-low, /],
   ];
   for (const [name, change, message] of bad) {
     it(`refuses: ${name}`, () => assert.throws(() => load(broken(change)), (err: Error) => err instanceof ConfigError && message.test(err.message)));

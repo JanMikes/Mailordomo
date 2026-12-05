@@ -17,6 +17,19 @@ export const KEYCHAIN_SERVICE = 'mailordomo';
 
 export class ConfigError extends Error {}
 
+/**
+ * Model and effort of a quick reply (the UI's dropdown; QUICK_REPLY_PRESET is the default). Quick replies
+ * are short, so no high effort by default; Opus writes the most natural mail.
+ */
+export const QUICK_REPLY_PRESETS = [
+  { id: 'opus-low', label: 'Opus · low effort', model: 'opus', effort: 'low' },
+  { id: 'opus-medium', label: 'Opus · medium effort', model: 'opus', effort: 'medium' },
+  { id: 'opus-high', label: 'Opus · high effort', model: 'opus', effort: 'high' },
+  { id: 'sonnet-low', label: 'Sonnet · low effort', model: 'sonnet', effort: 'low' },
+  { id: 'sonnet-medium', label: 'Sonnet · medium effort', model: 'sonnet', effort: 'medium' },
+] as const;
+export type QuickReplyPreset = (typeof QUICK_REPLY_PRESETS)[number];
+
 /** Global knobs: `process.env[NAME]` wins over config.json `settings[NAME]`, then the default. */
 export const SETTINGS = [
   'MAILER_HOST', 'MAILER_PORT', 'MAILER_NOTIFY', 'MAILER_DRY_RUN', 'MAILER_DATA_DIR',
@@ -25,6 +38,7 @@ export const SETTINGS = [
   'HISTORY_DAYS', 'HISTORY_WARM',
   'TRIAGE', 'TRIAGE_MODEL', 'TRIAGE_ESCALATE_MODEL', 'TRIAGE_TIMEOUT_SECONDS', 'TRIAGE_CONCURRENCY',
   'TRIAGE_MAX_AGE_DAYS', 'TRIAGE_REMIND_HOURS', 'TRIAGE_HOURS', 'TRIAGE_WEEKENDS', 'CLAUDE_BIN',
+  'QUICK_REPLY', 'QUICK_REPLY_PRESET',
   'BACKUP', 'BACKUP_DIR', 'BACKUP_KEEP',
   'MAILORDOMO_KEYCHAIN',
 ] as const;
@@ -269,6 +283,12 @@ export function keychainSecret(mailboxId: string): string | undefined {
 const envPrefix = (id: string) => `MAILBOX_${id.toUpperCase().replaceAll('-', '_')}_`;
 /** The .env / environment name of the Google OAuth client secret (else the Keychain). */
 export const GOOGLE_CLIENT_SECRET_ENV = 'GOOGLE_OAUTH_CLIENT_SECRET';
+
+function quickReplyPreset(value: string | undefined): QuickReplyPreset['id'] {
+  const id = value || 'opus-low';
+  if (!QUICK_REPLY_PRESETS.some((p) => p.id === id)) throw new ConfigError(`QUICK_REPLY_PRESET must be one of ${QUICK_REPLY_PRESETS.map((p) => p.id).join(', ')}, got "${id}"`);
+  return id as QuickReplyPreset['id'];
+}
 
 export interface LoadOptions {
   home?: string;
@@ -639,6 +659,14 @@ export function loadConfig(opts: LoadOptions = {}) {
       remindHours: int('TRIAGE_REMIND_HOURS', 2),
       hours: hoursRange(),
       weekends: setting('TRIAGE_WEEKENDS') !== '0',
+    },
+
+    quickReply: {
+      // "Quick reply" in the Inbox: a locked-down `claude -p` writes the reply text, the server makes the
+      // draft (src/quickreply.ts). Off by default on a dry-run instance, like triage (QUICK_REPLY=1).
+      enabled: (setting('QUICK_REPLY') ?? (dryRun ? '0' : '1')) !== '0',
+      bin: claudeBin(),
+      preset: quickReplyPreset(setting('QUICK_REPLY_PRESET')),
     },
 
     backup: {

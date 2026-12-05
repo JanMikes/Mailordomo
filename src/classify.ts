@@ -3,12 +3,14 @@
 // (docs/decisions.md, "Inbox triage"): the model has no tools, no MCP servers, no settings, no session,
 // runs in an empty directory, sees one message per call between nonce markers, and can only answer
 // with JSON that is validated here. A verdict only ever sorts, labels and reminds.
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from './config.ts';
+import { ClaudeError, NoAnswer, runClaude } from './claude.ts';
+
+export { ClaudeError };
 
 export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -53,8 +55,6 @@ export interface Hint {
   unsure: string | null;
 }
 
-/** The CLI failed (not the message): not logged in, rate limited, timed out. Triage backs off. */
-export class ClaudeError extends Error {}
 /** The answer wasn't a valid verdict. Counts against the message, not the CLI. */
 export class InvalidVerdict extends Error {}
 
@@ -153,69 +153,14 @@ function emptyDir(): string {
   return workDir;
 }
 
-/**
- * Only what the CLI needs to find its login. Not the mailer's own environment: it may hold mailbox
- * passwords (MAILBOX_<ID>_PASSWORD), and an ANTHROPIC_API_KEY would switch it from the subscription to API billing.
- */
-function childEnv(): NodeJS.ProcessEnv {
-  const keep = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'CLAUDE_CONFIG_DIR'];
-  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
-  for (const k of keep) if (process.env[k]) env[k] = process.env[k];
-  return env;
-}
-
-/** Runs `claude -p` locked down (no tools at all) and returns its structured output. */
-function runClaude(model: string, system: string, prompt: string): Promise<unknown> {
-  const args = [
-    '-p',
-    '--model', model,
-    '--output-format', 'json',
-    '--json-schema', JSON.stringify(SCHEMA),
-    '--system-prompt', system,
-    '--tools', '',
-    '--strict-mcp-config',
-    '--setting-sources', '',
-    '--no-session-persistence',
-  ];
-  return new Promise((resolve, reject) => {
-    const child = spawn(config.triage.bin, args, { cwd: emptyDir(), env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      finish(() => reject(new ClaudeError(`claude timed out after ${config.triage.timeoutSeconds} s`)));
-    }, config.triage.timeoutSeconds * 1000);
-    child.stdout.on('data', (d: Buffer) => { if (stdout.length < 1_000_000) stdout += d; });
-    child.stderr.on('data', (d: Buffer) => { if (stderr.length < 10_000) stderr += d; });
-    child.on('error', (err) => finish(() => reject(new ClaudeError(`can't run ${config.triage.bin}: ${err.message} (set CLAUDE_BIN)`))));
-    child.on('close', (code) =>
-      finish(() => {
-        // Error texts are the CLI's own (login, limits); still capped, never logged with the prompt.
-        const short = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 200);
-        let out: { is_error?: boolean; subtype?: string; result?: string; structured_output?: unknown; api_error_status?: number | null } | undefined;
-        try {
-          out = JSON.parse(stdout);
-        } catch {
-          // not JSON: use stderr below
-        }
-        if (!out) return reject(new ClaudeError(`claude exited with ${code}: ${short(stderr) || 'no output'}`));
-        if (out.is_error || out.subtype !== 'success') return reject(new ClaudeError(`claude: ${short(out.result ?? out.subtype ?? 'error')}${out.api_error_status ? ` (${out.api_error_status})` : ''}`));
-        if (out.structured_output === undefined) return reject(new InvalidVerdict('no structured output'));
-        resolve(out.structured_output);
-      }),
-    );
-    child.stdin.on('error', () => {
-      // the CLI exited early; reported by "close"
-    });
-    child.stdin.end(prompt);
-  });
+/** Runs `claude -p` locked down (no tools at all, nothing saved) and returns its structured output. */
+async function runVerdict(model: string, system: string, prompt: string): Promise<unknown> {
+  try {
+    return (await runClaude({ bin: config.triage.bin, model, system, prompt, schema: SCHEMA, cwd: emptyDir(), timeoutSeconds: config.triage.timeoutSeconds })).output;
+  } catch (err) {
+    if (err instanceof NoAnswer) throw new InvalidVerdict(err.message);
+    throw err;
+  }
 }
 
 /** Free text from the model, made safe to show: one line, no links or addresses, capped. */
@@ -301,5 +246,5 @@ export function buildPrompt(input: ClassifyInput, hint?: Hint): string {
 
 /** Classifies one message with `model`; throws ClaudeError (CLI trouble) or InvalidVerdict (bad answer). */
 export async function classify(model: string, input: ClassifyInput, hint?: Hint): Promise<Verdict> {
-  return validate(await runClaude(model, systemPrompt(audienceFor(input.profile)), buildPrompt(input, hint)));
+  return validate(await runVerdict(model, systemPrompt(audienceFor(input.profile)), buildPrompt(input, hint)));
 }

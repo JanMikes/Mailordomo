@@ -241,6 +241,15 @@
   .ask label span { font-weight: 400; color: var(--ink-3); }
   .ask textarea { font: inherit; width: 100%; min-height: 64px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
   .ask textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  /* Quick reply: Claude writes the reply from the note; "Tell Claude…" changes a reply draft */
+  .qr-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .qr-row select { font: inherit; font-size: 12px; color: var(--ink); padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+  .qr-row .hint { font-size: 12px; color: var(--ink-3); }
+  .qr-row input[type=text] { flex: 1; min-width: 220px; font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  .qr-row input[type=text]:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
+  .qr-status .notice { margin-top: 8px; align-items: center; }
+  .qr-revise { margin: 12px 0; }
+  .qr-revise .qr-row { margin-top: 0; }
   .thread-loading { padding: 24px; text-align: center; color: var(--ink-3); }
   details.msg { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; }
   details.msg summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
@@ -428,6 +437,8 @@ const state = {
   profiles: null, signatures: [],
   // The open "Move to profile…" form of an inbox message: { messageId, to, sender, error, busy }.
   move: null,
+  // Quick replies of the last hour (GET /api/quick-replies), and the ones started here (told about when they end).
+  quickRuns: [], qrMine: new Set(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -685,9 +696,10 @@ async function refresh(force = false) {
       if (!state.profiles) await loadProfiles();
       // Status stays unscoped (every mailbox, the counts per profile); the lists are the profile's.
       const scope = state.profile;
-      const [status, mails, inbox, followUps] = await Promise.all([
+      const [status, mails, inbox, followUps, quick] = await Promise.all([
         api('GET', '/api/status'), api('GET', `/api/mails?status=all${scopeQs('&')}`),
         api('GET', `/api/inbox/overview${scopeQs()}`).catch(() => state.inbox), api('GET', `/api/followups?status=all${scopeQs('&')}`).catch(() => state.followUps),
+        api('GET', '/api/quick-replies').catch(() => ({ runs: state.quickRuns })),
       ]);
       // The profile changed while this was loading: the switch's own refresh fills the lists.
       if (scope !== state.profile) return;
@@ -695,12 +707,14 @@ async function refresh(force = false) {
       state.mails = mails;
       state.inbox = inbox;
       state.followUps = followUps;
+      state.quickRuns = quick.runs;
       if (!inboxCurrent()) state.inboxSel = inboxVisible()[0]?.messageId ?? null;
       if (!fuCurrent()) state.fuSel = fuVisible()[0]?.id ?? null;
       for (const id of state.checked) if (!mails.some((m) => m.id === id && m.status === 'draft')) state.checked.delete(id);
       // Something new arrived while nothing is selected → show it.
       if (!current() && !state.editing) state.selectedId = visible()[0]?.id ?? null;
       render();
+      qrFinished();
     } catch (err) {
       // A profile the server doesn't know (config changed): reload the profiles, back to all if it's gone.
       if (err.status === 400 && state.profile) {
@@ -1067,6 +1081,7 @@ async function renderDetail(force) {
     setHtml(el.querySelector('.actionbar'), bar);
     setHtml(el.querySelector('.head-main'), head);
     setHtml(el.querySelector('.head-notice'), notice);
+    renderQrSlot(m);
     return;
   }
   state.lastPreviewKey = key;
@@ -1077,7 +1092,7 @@ async function renderDetail(force) {
   el.innerHTML = `
     <div class="actionbar"></div>
     <div class="scroll">
-      <div class="sheet-head"><div class="head-main"></div><div class="fu-add-slot"></div><div class="head-notice"></div></div>
+      <div class="sheet-head"><div class="head-main"></div><div class="qr-slot"></div><div class="fu-add-slot"></div><div class="head-notice"></div></div>
       <div class="sheet">
         <div class="sheet-bar"><span>Exactly what the recipient gets, signature included</span><span class="spacer"></span>${signaturePickerHtml(m)}
           <span class="seg"><button data-mode="html" class="${state.previewMode === 'html' ? 'on' : ''}">Email</button><button data-mode="text" class="${state.previewMode === 'text' ? 'on' : ''}">Plain text</button></span></div>
@@ -1090,6 +1105,7 @@ async function renderDetail(force) {
   setHtml(el.querySelector('.actionbar'), bar);
   setHtml(el.querySelector('.head-main'), head);
   setHtml(el.querySelector('.head-notice'), notice);
+  renderQrSlot(m);
   renderFuAddForm();
   fitPreview();
 }
@@ -1205,7 +1221,7 @@ function render(force = false) {
   renderMailboxFilter();
   renderTabs();
   setHtml($('keys'), state.tab === 'inbox'
-    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> mark as done</span><span><kbd>C</kbd> copy for Claude</span>'
+    ? `<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> mark as done</span>${qrOn() ? '<span><kbd>Q</kbd> quick reply</span>' : ''}<span><kbd>C</kbd> copy for Claude</span>`
     : state.tab === 'followups'
     ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>E</kbd> edit</span><span><kbd>C</kbd> copy for Claude</span>'
     : '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>X</kbd> select</span>');
@@ -1623,6 +1639,7 @@ function renderInboxDetail() {
           <div class="ask">
             <label for="claudeNotes">What should the reply say? <span>optional, goes into the prompt for Claude</span></label>
             <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
+            ${qrOn() ? `<div class="qr-row">${qrPresetHtml()}<button class="primary" data-iact="quick" title="Claude writes the reply from your note (it can't run anything); you review the draft before it's sent">Quick reply <kbd>Q</kbd></button><span class="hint">⌘↩ in the note · for anything bigger, Copy for Claude</span></div><div class="qr-status"></div>` : ''}
           </div>
           <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span></div>
           <div class="inbox-thread"></div>
@@ -1641,6 +1658,12 @@ function renderInboxDetail() {
   // This conversation has a running follow-up: maybe this is the answer you were waiting for.
   setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="notice"><span class="grow"><b>F${f.id}</b> · ${esc(KIND_LABEL[f.kind])}: ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}">Open F${f.id}</button><button data-fu-done="${f.id}">Mark F${f.id} done</button></div>`).join(''));
   renderMoveForm();
+  const status = el.querySelector('.qr-status');
+  if (status) {
+    const run = state.quickRuns.find((r) => r.kind === 'draft' && r.messageId === item.messageId);
+    // A finished one only while its draft is still the reply.
+    setHtml(status, run && (run.state !== 'done' || repliesOf(item).some((r) => r.id === run.mailId)) ? qrStatusHtml(run) : '');
+  }
   setHtml(el.querySelector('.inbox-thread'), threadHtml(item));
 }
 
@@ -1676,6 +1699,7 @@ async function inboxAction(action, target) {
   }
   if (!item) return;
   if (action === 'copy') return copyForClaude(item);
+  if (action === 'quick') return quickReply(item);
   if (action === 'move') {
     const targets = moveTargets(item);
     state.move = state.move?.messageId === item.messageId ? null : { messageId: item.messageId, to: targets.length === 1 ? targets[0].id : '', sender: false, error: '', busy: false };
@@ -1722,6 +1746,109 @@ async function archiveInbox(item) {
 
 $('detail').addEventListener('input', (e) => {
   if (e.target.id === 'claudeNotes' && state.inboxSel) state.notes[state.inboxSel] = e.target.value;
+  if (e.target.id === 'qrInstruction' && current()) state.notes[`mail:${current().id}`] = e.target.value;
+});
+
+// ---------- quick reply ----------
+// Claude writes a reply from the owner's note (src/quickreply.ts): it gets the conversation as data, has no
+// tools, and only returns text; the server makes the draft, which is reviewed and approved as usual.
+// "Tell Claude…" on a reply draft changes it, continuing the same Claude session.
+const qrOn = () => !!state.status?.quickReply?.enabled;
+const qrPresets = () => state.status?.quickReply?.presets ?? [];
+function qrPreset() {
+  const saved = stored('mailordomo.qrPreset');
+  return qrPresets().some((p) => p.id === saved) ? saved : state.status?.quickReply?.preset;
+}
+const qrPresetHtml = () => `<select data-qr-preset title="Model and effort (remembered)">${qrPresets().map((p) => `<option value="${esc(p.id)}"${p.id === qrPreset() ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</select>`;
+
+/** A run's state. Everything from the server (errors included) is escaped: model text never becomes markup. */
+function qrStatusHtml(run) {
+  if (!run) return '';
+  if (run.state === 'running') {
+    return `<div class="notice"><span class="spin"></span><span class="grow">${run.kind === 'revise' ? 'Claude is changing the draft…' : 'Claude is writing the reply…'} <span class="mono">${esc(qrPresets().find((p) => p.id === run.preset)?.label ?? run.preset)}</span></span><button class="quiet" data-qr-cancel="${esc(run.id)}">Cancel</button></div>`;
+  }
+  if (run.state === 'failed') return `<div class="notice bad"><span class="grow">${run.kind === 'revise' ? 'Couldn’t change the draft' : 'Quick reply failed'}: ${esc(run.error ?? 'unknown error')}</span></div>`;
+  if (run.state === 'done' && run.kind === 'draft' && run.mailId) {
+    return `<div class="notice ${run.suspicious ? 'warn' : 'ok'}"><span class="grow">Draft #${Number(run.mailId)} is ready.${run.suspicious ? ' ⚠ Their mail seems to give instructions to an AI: read the draft carefully.' : ''}</span><button data-open-mail="${Number(run.mailId)}">Open #${Number(run.mailId)}</button></div>`;
+  }
+  return '';
+}
+
+async function quickReply(item) {
+  if (!qrOn() || !item) return;
+  const notes = (state.notes[item.messageId] ?? '').trim();
+  await act(async () => {
+    const run = await api('POST', '/api/quick-replies', { ref: item.messageId, notes, preset: qrPreset() });
+    state.qrMine.add(run.id);
+  });
+}
+
+async function reviseDraft(m) {
+  if (!qrOn() || !m) return;
+  const instruction = (state.notes[`mail:${m.id}`] ?? '').trim();
+  if (!instruction) { $('qrInstruction')?.focus(); return toast('Say what to change first', { error: true }); }
+  await act(async () => {
+    const run = await api('POST', `/api/mails/${m.id}/quick-reply`, { instruction, preset: qrPreset() });
+    state.qrMine.add(run.id);
+  });
+}
+
+/** Runs started here that ended: open the new draft when the owner is still on its message, else say so. */
+function qrFinished() {
+  for (const run of state.quickRuns) {
+    if (!state.qrMine.has(run.id) || run.state === 'running') continue;
+    state.qrMine.delete(run.id);
+    if (run.state === 'failed') { toast(`${run.kind === 'revise' ? `#${run.mailId} wasn’t changed` : 'Quick reply failed'}: ${run.error ?? 'unknown error'}`, { error: true }); continue; }
+    if (run.state !== 'done' || !run.mailId) continue;
+    if (run.kind === 'revise') {
+      delete state.notes[`mail:${run.mailId}`];
+      if (current()?.id === run.mailId) { state.lastPreviewKey = null; render(true); }
+      toast(`Claude changed #${run.mailId}`);
+      continue;
+    }
+    delete state.notes[run.messageId];
+    const here = state.tab === 'inbox' && !state.person && state.inboxSel === run.messageId;
+    if (here && state.mails.some((m) => m.id === run.mailId)) {
+      select(run.mailId);
+      toast(`Draft #${run.mailId} is ready: review and approve`);
+    } else {
+      toast(`Draft #${run.mailId} is ready${run.suspicious ? ' (⚠ check it carefully)' : ''}`, { action: { label: 'Open', run: () => select(run.mailId) } });
+    }
+  }
+}
+
+/** "Tell Claude…" on a reply draft (or failed mail): the form once per mail, its run's state on every render. */
+function renderQrSlot(m) {
+  const slot = $('detail').querySelector('.qr-slot');
+  if (!slot) return;
+  const can = qrOn() && m.reply && (m.status === 'draft' || m.status === 'failed');
+  if (!can) { slot.dataset.mail = ''; setHtml(slot, ''); return; }
+  if (slot.dataset.mail !== String(m.id)) {
+    slot.dataset.mail = String(m.id);
+    const terminal = m.quickReply ? '<button class="quiet" data-qr-terminal title="Copies a command that opens this Claude session in a terminal, with all its tools">Continue in terminal</button>' : '';
+    setHtml(slot, `<div class="qr-revise"><div class="qr-row"><input type="text" id="qrInstruction" maxlength="4000" placeholder="Tell Claude what to change, e.g. shorter, no greeting, more formal" autocomplete="off">${qrPresetHtml()}<button data-qr-revise>Rewrite</button>${terminal}</div><div class="qr-status"></div></div>`);
+    slot.querySelector('#qrInstruction').value = state.notes[`mail:${m.id}`] ?? '';
+  }
+  const run = state.quickRuns.find((r) => r.kind === 'revise' && r.mailId === m.id);
+  setHtml(slot.querySelector('.qr-status'), run && run.state !== 'done' && run.state !== 'cancelled' ? qrStatusHtml(run) : '');
+}
+
+/** `cd <dir> && claude --resume <id>`: the session with the owner's own setup, in their terminal. */
+async function copyResumeCommand(m) {
+  const q = m?.quickReply;
+  if (!q) return;
+  const command = `cd '${q.cwd.replaceAll("'", `'\\''`)}' && claude --resume ${q.session}`;
+  try {
+    await navigator.clipboard.writeText(command);
+    toast('Copied. Paste it into a terminal to continue this conversation with Claude.');
+  } catch {
+    toast('Couldn’t copy to the clipboard', { error: true });
+  }
+}
+
+$('detail').addEventListener('keydown', (e) => {
+  if (e.target.id === 'claudeNotes' && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
+  else if (e.target.id === 'qrInstruction' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); reviseDraft(current()); }
 });
 
 // ---------- follow-ups ----------
@@ -2431,6 +2558,10 @@ $('detail').addEventListener('click', (e) => {
   if (e.target.closest('#cancelFuEdit')) { state.fuEditing = false; state.lastPreviewKey = null; render(true); return; }
   const iact = e.target.closest('[data-iact]');
   if (iact) return inboxAction(iact.dataset.iact, iact);
+  const qrCancel = e.target.closest('[data-qr-cancel]');
+  if (qrCancel) return act(() => api('POST', `/api/quick-replies/${encodeURIComponent(qrCancel.dataset.qrCancel)}/cancel`), 'Stopped');
+  if (e.target.closest('[data-qr-revise]')) return reviseDraft(current());
+  if (e.target.closest('[data-qr-terminal]')) return copyResumeCommand(current());
   const mode = e.target.closest('[data-mode]')?.dataset.mode;
   if (mode) { state.previewMode = mode; render(true); return; }
   if (e.target.closest('#cancelEdit')) { state.editing = false; render(true); return; }
@@ -2461,6 +2592,7 @@ $('detail').addEventListener('toggle', (e) => {
 }, true);
 
 $('detail').addEventListener('change', (e) => {
+  if (e.target.matches('[data-qr-preset]')) return void store('mailordomo.qrPreset', e.target.value);
   if (e.target.matches('[data-signature]') && current()) return void setSignature(current(), e.target.value);
   if (e.target.matches('[data-move-to]') && state.move) { state.move.to = e.target.value; state.move.error = ''; return renderMoveForm(); }
   if (e.target.matches('[data-move-sender]') && state.move) { state.move.sender = e.target.checked; return renderMoveForm(); }
@@ -2555,6 +2687,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
     else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     else if (e.key === 'c' && inboxCurrent()) { e.preventDefault(); copyForClaude(inboxCurrent()); }
+    else if (e.key === 'q' && inboxCurrent() && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
     else if (e.key === 'd' && inboxCurrent()) { e.preventDefault(); archiveInbox(inboxCurrent()); }
     return;
   }

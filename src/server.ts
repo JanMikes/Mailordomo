@@ -4,7 +4,7 @@ import { Hono, type Context } from 'hono';
 import { serve } from '@hono/node-server';
 import { streamSSE } from 'hono/streaming';
 import { canSend, cantSendReason, config, defaultProfileId, effectiveProfile, findMailbox, findProfile, mailboxOf, ownAddresses, primaryMailbox, sendingMailbox, type ProfileConfig } from './config.ts';
-import { expandPath } from './configload.ts';
+import { expandPath, QUICK_REPLY_PRESETS } from './configload.ts';
 import { bareAddress, candidateProfiles, newDraftRoute, readContext, ProfileError, replySendingMailbox, resolveSignature, Router, SendFromError, sendFromProblem } from './profiles.ts';
 import { buildMessage, newMessageId, renderPreview, renderText, signatureImageOrigins } from './compose.ts';
 import { changes, emitChange } from './events.ts';
@@ -25,6 +25,7 @@ import { answeredBy, bareAddresses, describe as describeOverlap, goneOut, overla
 import { fillScoped, Scope, scopeOverview, type ScopedMessage } from './scope.ts';
 import { Backup, DEFAULT_BACKUP_DIR, ICLOUD_DRIVE } from './backup.ts';
 import { notify } from './notify.ts';
+import { QuickReplies, QuickReplyError, type QuickMessage, type QuickOriginal } from './quickreply.ts';
 
 class HttpError extends Error {
   readonly status: 400 | 404 | 409;
@@ -114,6 +115,7 @@ app.onError((err, c) => {
   if (err instanceof MailboxError) return c.json({ error: err.message }, 400);
   if (err instanceof SendFromError) return c.json({ error: err.message }, 409);
   if (err instanceof ProfileError) return c.json({ error: err.message }, 400);
+  if (err instanceof QuickReplyError) return c.json({ error: err.message }, err.status);
   console.error(err);
   return c.json({ error: err.message }, 500);
 });
@@ -519,6 +521,12 @@ app.get('/api/status', (c) => {
     tags,
     inbox: { needsReply: inboxCounts['needs-reply'], drafted: inboxCounts.drafted, checkedAt, checking, error },
     triage: triage.overview(),
+    quickReply: {
+      enabled: config.quickReply.enabled,
+      preset: config.quickReply.preset,
+      presets: QUICK_REPLY_PRESETS.map(({ id, label }) => ({ id, label })),
+      running: quickReplies.running(),
+    },
     followUps: states ? { due: n('due'), today: n('today'), replied: n('replied'), upcoming: n('upcoming'), afterSend: n('after-send'), attention: n('due') + n('replied') } : followUps.counts(),
     profile: profile?.id,
     profiles: Object.fromEntries(config.profiles.map((p) => [p.id, profileCounts(p, fullOverview)])),
@@ -591,11 +599,12 @@ const batchMail = (d: DraftInput, i: number): Existing => ({
 });
 
 /** Accepts a single mail object, an array of them, or `{ mails: [...] }`. Each one becomes a draft. */
-app.post('/api/mails', async (c) => {
-  const body = await readJson<Record<string, unknown> | Record<string, unknown>[]>(c);
-  const items = Array.isArray(body) ? body : Array.isArray(body.mails) ? (body.mails as Record<string, unknown>[]) : [body];
+/**
+ * Creates drafts (a batch is all-or-nothing): the API's POST /api/mails, and the quick reply's draft.
+ * Every check is here: profile and sending mailbox, duplicates, follow-ups.
+ */
+async function createDrafts(items: Record<string, unknown>[], source: string | undefined) {
   if (items.length === 0) throw new ValidationError('No mails given');
-  const source = c.req.header('x-mailer-source');
   // Validate everything first so a batch is all-or-nothing and can simply be resubmitted.
   const drafts: DraftInput[] = [];
   const overlaps: string[][] = [];
@@ -645,12 +654,24 @@ app.post('/api/mails', async (c) => {
     const all = [...drafts[i].notes, ...sizeNote(m), ...overlaps[i].map((o) => `created with --again although it may duplicate ${o}; the user confirms it when approving`)];
     if (all.length) notes[m.id] = all;
   });
+  return { created, notes, followUps: createdFollowUps };
+}
+
+app.post('/api/mails', async (c) => {
+  const body = await readJson<Record<string, unknown> | Record<string, unknown>[]>(c);
+  const items = Array.isArray(body) ? body : Array.isArray(body.mails) ? (body.mails as Record<string, unknown>[]) : [body];
+  const { created, notes, followUps: createdFollowUps } = await createDrafts(items, c.req.header('x-mailer-source'));
   return c.json({ created: created.map(summary), notes, followUps: createdFollowUps }, 201);
 });
 
 app.patch('/api/mails/:id', async (c) => {
   const mail = findMail(c);
-  const raw = await readJson<Record<string, unknown>>(c);
+  await editMail(mail, await readJson<Record<string, unknown>>(c));
+  return c.json(mail);
+});
+
+/** Changes a mail (PATCH /api/mails/:id, and a quick reply's revision): the same rules for every caller. */
+async function editMail(mail: Mail, raw: Record<string, unknown>): Promise<void> {
   if ('inReplyTo' in raw || 'replyAll' in raw) {
     throw new ValidationError('What a mail replies to is set when it is created. Discard it and create a new reply instead.');
   }
@@ -666,7 +687,7 @@ app.patch('/api/mails/:id', async (c) => {
   if ('context' in input && Object.keys(input).every((k) => k === 'context' || k === 'id')) {
     const changed = store.update(mail, input);
     store.record(mail, 'context', changed.length ? 'updated' : 'no changes');
-    return c.json(mail);
+    return;
   }
   requireStatus(mail, ['draft', 'failed'], 'edit');
   // A new profile or mailbox must still be one the profile sends from; the signature follows them unless given.
@@ -699,8 +720,7 @@ app.patch('/api/mails/:id', async (c) => {
     mail.messageId = undefined;
   }
   store.record(mail, 'edited', changed.join(', ') || 'no changes');
-  return c.json(mail);
-});
+}
 
 /**
  * Mails already queued or sent (or approved together with this one) that this one may duplicate.
@@ -1363,6 +1383,69 @@ app.post('/api/backup', async (c) => {
   }
 });
 
+// ---- quick replies (src/quickreply.ts) ----
+
+const quickMessage = (m: { messageId?: string; date?: string; from?: string; author?: string; to: string[]; subject: string; text: string; attachments: { filename: string }[] }): QuickMessage => ({
+  messageId: m.messageId,
+  date: m.date,
+  from: m.from,
+  author: m.author,
+  to: m.to,
+  subject: m.subject,
+  text: m.text,
+  attachments: m.attachments.map((a) => ({ filename: a.filename })),
+});
+
+// The model only writes words: every read and write below is Mailordomo's own code, with its checks.
+const quickReplies = new QuickReplies({
+  original: async (ref): Promise<QuickOriginal> => {
+    const m = await getMessage(ref);
+    if (!m.messageId) throw new QuickReplyError(400, `${ref} has no Message-ID, so a reply can't be threaded to it`);
+    return { ...quickMessage(m), messageId: m.messageId, profile: messageProfile(m), inReplyTo: m.inReplyTo, references: m.references };
+  },
+  thread: async (original) => (await getThread(original.messageId, 30)).filter((m) => messageProfile(m) === original.profile).map(quickMessage),
+  followUps: (original) =>
+    followUps.forMessage({ messageId: original.messageId, inReplyTo: original.inReplyTo, references: original.references, from: original.author ?? original.from, subject: original.subject }, original.profile)
+      .map((f) => ({ id: f.id, kind: f.kind, what: f.what })),
+  existingReply: (messageId) => repliesTo(messageId)[0],
+  personNote: (address) => people.note(address)?.text,
+  createReply: async ({ inReplyTo, profile, body, context, resolves }) =>
+    (await createDrafts([{ inReplyTo, profile, body, context, resolves: resolves.map((id) => `F${id}`) }], 'quick-reply')).created[0],
+  updateDraft: (mail, fields) => editMail(mail, fields),
+  mail: (id) => store.get(id),
+  mails: () => store.all(),
+  remember: (mail, session, detail) => {
+    mail.quickReply = session;
+    store.record(mail, 'quick-reply', detail);
+  },
+});
+
+const presetParam = (v: unknown) => {
+  if (v !== undefined && v !== null && typeof v !== 'string') throw new ValidationError('"preset" must be a preset id');
+  return (v as string | undefined) || undefined;
+};
+
+/** Running and recent quick replies (the last hour), for the UI. */
+app.get('/api/quick-replies', (c) => c.json({ runs: quickReplies.list() }));
+
+/** `{ref, notes?, preset?}`: Claude drafts a reply to that message; the draft appears in Drafts. */
+app.post('/api/quick-replies', async (c) => {
+  const { ref, notes, preset, ...unknown } = await readJson<Record<string, unknown>>(c);
+  if (Object.keys(unknown).length) throw new ValidationError(`Unknown field(s): ${Object.keys(unknown).join(', ')} (allowed: ref, notes, preset)`);
+  if (typeof ref !== 'string' || !ref.trim()) throw new ValidationError('"ref" must name the message to answer (a ref or Message-ID)');
+  return c.json(await quickReplies.start(ref.trim(), (notes ?? '') as string, presetParam(preset)), 202);
+});
+
+app.post('/api/quick-replies/:id/cancel', (c) => c.json(quickReplies.cancel(c.req.param('id'))));
+
+/** `{instruction, preset?}`: Claude changes this reply draft (continuing its session when it has one). */
+app.post('/api/mails/:id/quick-reply', async (c) => {
+  const mail = findMail(c);
+  const { instruction, preset, ...unknown } = await readJson<Record<string, unknown>>(c);
+  if (Object.keys(unknown).length) throw new ValidationError(`Unknown field(s): ${Object.keys(unknown).join(', ')} (allowed: instruction, preset)`);
+  return c.json(quickReplies.revise(mail.id, instruction as string, presetParam(preset)), 202);
+});
+
 // ---- lifecycle ----
 
 // A cached message is dropped once it's in none of the (fully indexed) mailboxes any more.
@@ -1385,6 +1468,7 @@ const shutdown = async () => {
   followUps.stop();
   people.stop();
   triage.stop();
+  quickReplies.stop();
   backup.stop();
   // Let an in-flight send finish so it does not end up "interrupted".
   for (let i = 0; i < 120 && queue.status().state === 'sending'; i++) await new Promise((r) => setTimeout(r, 500));
