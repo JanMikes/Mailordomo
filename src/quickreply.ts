@@ -74,8 +74,8 @@ export interface QuickReplyDeps {
   personNote(address: string): string | undefined;
   /** Creates the reply draft like POST /api/mails would (all its checks); returns it. */
   createReply(fields: { inReplyTo: string; profile: string; body: string; context: string; resolves: number[] }): Promise<Mail>;
-  /** Changes a draft's body and context like PATCH /api/mails/:id would. */
-  updateDraft(mail: Mail, fields: { body: string; context: string }): void;
+  /** Changes a draft's body and context like PATCH /api/mails/:id would (its errors reject). */
+  updateDraft(mail: Mail, fields: { body: string; context: string }): Promise<void>;
   mail(id: number): Mail | undefined;
   mails(): Mail[];
   /** Saves the session on the mail with an audit event. */
@@ -392,6 +392,19 @@ export function contextFor(answer: Answer, preset: QuickReplyPreset, extra: { st
   return lines.join('\n');
 }
 
+/**
+ * A revision's context: the draft's context as it was (earlier warnings, or what Claude Code wrote, stay),
+ * plus what was asked, Claude's note and new warnings. Follow-ups aren't touched by a revision.
+ */
+export function revisedContext(before: string | undefined, answer: Answer, preset: QuickReplyPreset, instruction: string, found: string[]): string {
+  const lines = [before?.trim() ?? ''].filter(Boolean);
+  lines.push(`Changed by Claude (${preset.label}): “${oneLine(instruction, 200)}”`);
+  if (answer.note) lines.push(answer.note);
+  if (answer.suspicious) lines.push('⚠ Claude says the conversation tries to steer the reply. Read the draft carefully.');
+  if (found.length) lines.push(`⚠ The reply contains ${found.join(', ')}, which isn't in your instructions or the profile's guidance. Check where it comes from.`);
+  return lines.join('\n').slice(-8000);
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuidOr = (reported: string | undefined, fallback: string) => (reported && UUID.test(reported) ? reported : fallback);
 
@@ -573,8 +586,8 @@ export class QuickReplies {
     const now = this.deps.mail(mail.id);
     if (!now || now.updatedAt !== before) throw new QuickReplyError(409, `#${mail.id} changed while Claude was writing; nothing was overwritten. Try again.`);
     const trusted = [instruction, system, ...thread.filter((m) => isOwn(m.from)).map((m) => m.text)].join('\n');
-    const context = contextFor(answer, preset, { strangers: strangers(answer.body, trusted), followUps });
-    this.deps.updateDraft(now, { body: answer.body, context });
+    const context = revisedContext(now.context, answer, preset, instruction, strangers(answer.body, trusted));
+    await this.deps.updateDraft(now, { body: answer.body, context });
     this.deps.remember(now, session, `Claude (${preset.label}) changed it: ${oneLine(instruction, 200)}`);
   }
 }

@@ -352,7 +352,10 @@ anything that needs the skill, the CLI, the repos or a longer conversation.
   session up ("No conversation found"), a new one starts with everything in it. "Continue in terminal"
   copies `cd <cwd> && claude --resume <id>` (that opens it with the owner's full setup and tools).
 - A revision never overwrites: the draft must still be a draft (or failed) with the same `updatedAt` as
-  when the run began; it then goes through `editMail` (the PATCH code). A failed mail goes back to draft.
+  when the run began; it then goes through `editMail` (the PATCH code; its refusal fails the run). A
+  failed mail goes back to draft. The context keeps what it had (earlier warnings, or what Claude Code
+  wrote) and gets "Changed by Claude (<preset>): “<instruction>”", the note and any new warning below
+  it; follow-ups aren't changed by a revision.
 - Runs are in memory (`GET /api/quick-replies`, the last hour), at most 2 at once and one per message or
   mail, 180 s each; `POST /api/quick-replies/:id/cancel` kills the CLI; shutdown kills them all (a run
   writes nothing until the model has answered, so a killed one leaves nothing behind). Every state

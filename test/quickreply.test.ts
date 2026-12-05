@@ -83,7 +83,7 @@ function fakeDeps(over: Partial<Deps> = {}) {
       mails.push(mail);
       return mail;
     },
-    updateDraft: (mail, fields) => {
+    updateDraft: async (mail, fields) => {
       updated.push({ id: mail.id, ...fields });
       Object.assign(mail, fields, { updatedAt: new Date(Date.now() + 1000).toISOString() });
     },
@@ -245,6 +245,8 @@ describe('quick reply runs', () => {
     assert.match(call.stdin, /wants this changed \(trusted\):\nshorter, no greeting/);
     assert.ok(!call.stdin.includes('<message-'), 'a continued session gets no mail again');
     assert.equal(updated[0].body, 'Thanks!\n\nAlice');
+    // The earlier context stays; the change is added below it.
+    assert.equal(updated[0].context, 'Quick reply by Claude (Opus · low effort).\nShort thanks.\nChanged by Claude (Sonnet · low effort): “shorter, no greeting”\nShorter, no greeting.');
     assert.equal(mails[0].quickReply!.preset, 'sonnet-low');
 
     // The owner edits the draft while Claude writes.
@@ -257,6 +259,17 @@ describe('quick reply runs', () => {
     assert.equal(raced.state, 'failed');
     assert.match(raced.error!, /changed while Claude was writing/);
     assert.equal(updated.length, 1);
+
+    // The server refuses the edit: the run fails, and the session isn't recorded as a change.
+    deps.updateDraft = async () => {
+      throw new Error('Cannot edit #100: it is queued');
+    };
+    const sessionBefore = mails[0].quickReply;
+    deps.remember = () => assert.fail('nothing to remember');
+    const refused = await settle(qr, qr.revise(100, 'shorter').id);
+    assert.equal(refused.state, 'failed');
+    assert.match(refused.error!, /it is queued/);
+    assert.equal(mails[0].quickReply, sessionBefore);
   });
 
   it('refuses: off, an unknown preset, an existing reply, a running one; cancel stops without a draft', async () => {
