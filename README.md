@@ -3,7 +3,8 @@
 A small local mailer for working with email from [Claude Code](https://claude.com/claude-code).
 Claude reads your mailboxes and writes **drafts**; you review them in a local web UI and click
 **Approve**; a queue sends them over your own SMTP account with your HTML signature and files a copy
-in your Sent folder. Nothing leaves without your click.
+in your Sent folder. Nothing leaves without your approval: a click in the UI, or (if you turn it on)
+your yes in the chat to a draft you asked Claude to send.
 
 It also keeps a "needs reply" view of your inboxes, follow-ups (what you promised, what you're waiting
 for), a per-person history across mailboxes, optional inbox triage by a local `claude -p` run, and
@@ -15,8 +16,10 @@ No database, no build step, no cloud service.
 ## Safety model
 
 - **Claude drafts, a human approves.** The CLI and the Claude Code skill can create, edit and discard
-  drafts, but there is no approve command. Approval is a click in the UI, followed by a 10-second undo
-  window. Anything unexpected from SMTP pauses the queue instead of retrying blindly, and a send that
+  drafts. Approval is a click in the UI, followed by a 10-second undo window. With `CLI_SEND` turned on
+  (off by default, for Remote Control), Claude can also send a draft you asked it to send: it shows you
+  the whole mail, waits for your yes, and the server refuses it if the draft changed since that preview.
+  One mail at a time, never in bulk. Anything unexpected from SMTP pauses the queue instead of retrying blindly, and a send that
   may or may not have gone out is marked failed, never retried automatically.
 - **Local only.** The server listens on 127.0.0.1. It checks Host and Origin and requires JSON on every
   write, so other websites can't approve or send mail through your browser (CSRF, DNS rebinding).
@@ -138,7 +141,8 @@ that name the offending key.
   `signature` / `signatures` (per mailbox), `match` rules, `triage: false` to keep its mail away from the
   model, and `aliases` (CLI names).
 - **settings**: global knobs such as `MAILER_PORT`, `QUEUE_DELAY_MIN`/`MAX`, `INBOX_POLL_SECONDS`,
-  `TRIAGE`, `HISTORY_DAYS`, `BACKUP_DIR`. An environment variable of the same name wins.
+  `TRIAGE`, `HISTORY_DAYS`, `BACKUP_DIR`, and `CLI_SEND` (`"1"`: Claude may send a draft you asked for
+  and confirmed in chat, see Safety model). An environment variable of the same name wins.
 - **cliAliases** / **skill.triggers**: extra CLI names (`"acme-mail": "acme"`), and the phrases that
   make Claude Code load the skill.
 
@@ -177,7 +181,8 @@ so the preview is exactly what gets sent.
 ## Using it
 
 In Claude Code, say for example *"draft an email to bob@example.com about …"* or *"what's new in my
-inbox?"*. The skill drafts, shows you the ids and review links, and never approves. In the UI:
+inbox?"*. The skill drafts and shows you the ids and review links. It approves nothing on its own; with
+`CLI_SEND` on, *"send #12"* gets you the full mail in the chat, and it's sent only after your yes. In the UI:
 
 - **A** approves the selected draft and jumps to the next one, **E** edits it, **J/K** move,
   **X** marks drafts for bulk approval. **U** stops a mail during the undo window.

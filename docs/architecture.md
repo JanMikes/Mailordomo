@@ -132,6 +132,11 @@ Reading mail goes the same way: `mailordomo inbox|read|thread|attachments` → H
   or not set up mailbox's queued mails are `held` (`/api/status`); they wait, they don't fail.
 - A mail is eligible `QUEUE_UNDO_SECONDS` (default 10 s) after approval, so a misclick
   can still be undone.
+- **Approval from the CLI** (`settings.CLI_SEND` = "1", off by default): `mailordomo send <id>` prints
+  the draft and a code (a hash of what decides what goes out); `send <id> --confirm <code>` approves it
+  through the same `approve()` if the draft is unchanged, one mail at a time, without archiving. The
+  skill runs it only after the owner asked for that draft in chat and said yes to the preview (for
+  Remote Control). See `docs/decisions.md`, 2026-12-05.
 - After every send attempt the worker waits a random `QUEUE_DELAY_MIN..MAX` (5–15 s) before any
   next send. A mailbox can ask for more between its own sends (`delayMin`/`delayMax`, for a provider
   that wants slower sending); its mails wait for that, the other mailboxes don't.
@@ -615,6 +620,8 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | POST   | `/api/mails`                   | create draft(s): an object, an array, or `{mails: [...]}`; all-or-nothing. `from`: mailbox id or address |
 | PATCH  | `/api/mails/:id`               | edit (draft/failed only); a `context`-only change works in any status     |
 | POST   | `/api/mails/:id/approve`       | draft → queued (**UI only by convention**); `{archive, archiveSender}`: archive the conversation (and the recipient's other inbox messages) once sent; 409 if its mailbox can't send |
+| GET    | `/api/mails/:id/send`          | `mailordomo send` preview (only with `CLI_SEND=1`, else 403): `{code, problems, duplicates, undoSeconds}`; changes nothing |
+| POST   | `/api/mails/:id/send`          | `{code, confirmDuplicate?}`: approve a draft from the CLI after the owner's yes in chat (`CLI_SEND=1`); 409 when the code doesn't match the draft as it is now; never archives |
 | POST   | `/api/approve`                 | bulk approve `{ids: [...], archive: [ids], archiveSender: [ids]}` (UI)    |
 | POST   | `/api/mails/:id/unapprove`     | queued → draft                                                            |
 | POST   | `/api/mails/:id/discard`       | → discarded                                                               |

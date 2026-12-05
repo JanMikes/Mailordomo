@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Thin client for the Mailordomo HTTP API — this is what Claude Code calls.
-// It can create, list, show, edit and discard drafts. Approving is deliberately UI-only.
+// It can create, list, show, edit and discard drafts. Approving is the owner's click in the UI; the one
+// exception is `send`, off unless settings.CLI_SEND is "1": a draft the owner asked for and confirmed in chat.
 // Every command runs in a profile: --profile, MAILORDOMO_PROFILE, the name it was invoked as (a
 // cliAliases symlink), or the cwd inside a profile's repo (src/cliprofile.ts); without one, reads show
 // every profile.
@@ -16,7 +17,8 @@ const BASE = (process.env.MAILORDOMO_URL || 'http://localhost:4580').replace(/\/
 
 const HELP = `mailordomo — create and manage email drafts in Mailordomo (${BASE})
 
-Drafts are only sent after approval in the web UI.
+Drafts are only sent after approval in the web UI (or, with settings.CLI_SEND, with "send" after the
+owner asked for it in chat and confirmed the preview).
 
 Profiles: every command runs in one profile, taken from --profile <id>, else MAILORDOMO_PROFILE, else
 the name it was invoked as (a cliAliases symlink), else the current directory inside one of a
@@ -156,6 +158,14 @@ profile's repos. Without one, reads show every profile (each line says which) an
                                        (attach: [paths], detach: [filenames or numbers])
   mailordomo discard <id> [<id>...]      discard drafts / queued / failed mails
   mailordomo restore <id>                bring a discarded mail back as a draft
+  mailordomo send <id>                   ONLY when the owner asked to send this draft (settings.CLI_SEND
+                                       must be "1"): prints the mail as it will go out and a code.
+                                       Show all of it to the owner and wait for their yes
+  mailordomo send <id> --confirm <code> [--again]
+                                       after that yes: approve it (the queue sends it after the undo
+                                       window). Refused when the draft changed since the preview.
+                                       --again: send although it may duplicate another mail, only
+                                       after the owner said so for that duplicate
   mailordomo followups [--all]           open follow-ups (and those waiting for their mail to
                                        be sent), due first. --all: also done and cancelled
   mailordomo followup show F3            detail incl. the conversation and history
@@ -194,6 +204,15 @@ interface ProfilesInfo {
     triage: boolean;
   }[];
   signatures: string[];
+}
+
+/** GET /api/mails/:id/send: the code of the draft as it is now, and what would stop it. */
+interface SendCheck {
+  id: number;
+  code: string;
+  problems: string[];
+  duplicates: string[];
+  undoSeconds: number;
 }
 
 interface Mail {
@@ -327,6 +346,7 @@ const { values: opts, positionals } = parseArgs({
     due: { type: 'string' },
     kind: { type: 'string' },
     sender: { type: 'boolean' },
+    confirm: { type: 'string' },
     json: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -561,7 +581,8 @@ const line = (m: Mail, withFrom = false) =>
 
 const bare = (formatted: string) => formatted.match(/<([^>]+)>$/)?.[1] ?? formatted;
 
-function printMail(m: Mail) {
+/** `history: false` for the send preview, where only what goes out matters. */
+function printMail(m: Mail, { history = true } = {}) {
   const rows: [string, string | undefined][] = [
     ['Status', m.status],
     ['Profile', m.profile],
@@ -590,7 +611,7 @@ function printMail(m: Mail) {
   for (const [label, value] of rows) if (value) console.log(`  ${(label + ':').padEnd(14)}${value}`);
   if (m.context) console.log(`\nContext (internal, not sent):\n${m.context.replace(/^/gm, '  ')}`);
   console.log(`\n${m.body}\n`);
-  if (m.events?.length) {
+  if (history && m.events?.length) {
     console.log('History:');
     for (const e of m.events) console.log(`  ${e.at.replace('T', ' ').slice(0, 19)}  ${e.type}${e.detail ? ` — ${e.detail}` : ''}`);
   }
@@ -1180,6 +1201,32 @@ async function main() {
     case 'restore': {
       const mail = await api<Mail>('POST', `/api/mails/${parseId(args[0])}/restore`);
       return out(mail, () => console.log(`Restored #${mail.id} as draft`));
+    }
+
+    case 'send': {
+      if (args.length !== 1) throw new CliError('Usage: mailordomo send <id> [--confirm <code>] (one mail per call)');
+      const id = parseId(args[0]);
+      if (opts.confirm === undefined) {
+        const [mail, check] = await Promise.all([api<Mail>('GET', `/api/mails/${id}`), api<SendCheck>('GET', `/api/mails/${id}/send`)]);
+        return out({ mail, ...check }, () => {
+          console.log(`Send preview. Show the owner ALL of this and send only after their yes to this exact mail.\n`);
+          printMail(mail, { history: false });
+          if (mail.signature !== null) console.log(`(+ signature${mail.signature ? ` "${mail.signature}"` : ''}${mail.reply?.quote ? ', then the quoted original' : ''})`);
+          else if (mail.reply?.quote) console.log('(+ the quoted original)');
+          for (const p of check.problems) console.log(`\n⚠ Can't be sent: ${p}`);
+          for (const d of check.duplicates) console.log(`\n⚠ May duplicate ${d}. Sending it needs the owner's yes to that too (--again).`);
+          if (!check.problems.length) console.log(`\nCode: ${check.code}. After the owner's yes: mailordomo send ${id} --confirm ${check.code}`);
+          if (check.problems.length) process.exitCode = 1;
+        });
+      }
+      let mail: Mail & { undoSeconds: number };
+      try {
+        mail = await api<Mail & { undoSeconds: number }>('POST', `/api/mails/${id}/send`, { code: opts.confirm, confirmDuplicate: opts.again === true });
+      } catch (err) {
+        if (/may duplicate/.test((err as Error).message)) throw new CliError(`${(err as Error).message}\nNot sent. Tell the owner; only if they say to send it anyway, add --again.`);
+        throw err;
+      }
+      return out(mail, () => console.log(`Approved #${mail.id}: queued, it goes out after the ${mail.undoSeconds} s undo window and the queue's delay → ${url(mail.id)}`));
     }
 
     case 'followups': {

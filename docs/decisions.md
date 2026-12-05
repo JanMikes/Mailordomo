@@ -15,7 +15,8 @@ Newest last. Add an entry for each design decision a future session should know 
 - **Sequential numeric ids** (`#42`) instead of UUIDs, because the owner and Claude refer to
   drafts in conversation ("fix #12").
 - **Approval is UI-only.** The CLI and skill can create, edit and discard, but cannot
-  approve. A human in the loop is the whole point of the tool.
+  approve. A human in the loop is the whole point of the tool. (Changed 2026-12-05: `mailordomo send`
+  after the owner's confirmation in chat, opt-in, see below.)
 - **Undo window (10 s) after Approve** before a mail becomes eligible to send, to protect
   against misclicks.
 - **The plain-text body is strict** (the owner's choice), with no Markdown. The HTML version is
@@ -735,3 +736,31 @@ behave close to "Copy for Claude", in read-only mode. See `docs/architecture.md`
 - **Gaps are flagged.** With lookups, the model marks what it couldn't find as `[CHECK: …]`; the
   context lists such gaps so one isn't approved by accident.
 
+## 2026-12-05 — Sending a confirmed draft from Claude Code (`mailordomo send`, opt-in)
+
+The owner works with Claude Code over Remote Control, away from the Mac, where the UI on 127.0.0.1 is
+out of reach. They asked for a way to send a draft from the chat, only when they ask for it explicitly
+and confirm twice. That changes non-negotiable #1, so it's narrow and off by default.
+
+- **Two steps, two confirmations.** `mailordomo send <id>` changes nothing: it prints the mail as it
+  goes out and a code. The skill shows all of it in chat and ends its turn; only on the owner's next
+  message, a yes to that mail, does it run `send <id> --confirm <code>`. The owner's request is the
+  first confirmation, the yes to the preview the second.
+- **The code binds the yes to the content.** It's a hash of everything that decides what goes out
+  (mailbox, profile, signature, recipients, subject, body, attachments, threading, covers). The server
+  recomputes it and answers 409 if the draft changed after the preview. It isn't a secret: Claude sees
+  it. What the server enforces is "what goes out is what was shown"; that the owner said yes is the
+  skill's rule (a local process can't be told apart from the owner). Hence opt-in.
+- **Off unless `settings.CLI_SEND` = "1"** (403 otherwise). The repo is public and its promise is
+  "nothing is sent without your click"; the default keeps it. The owner turns it on in their own home.
+- **Through the same `approve()`.** Status, `canSend`, the sendFrom guard, the undo window and the queue
+  are unchanged. The audit's `approved` event says it came from the CLI with its code, and the owner
+  gets a notification. One mail per call; no bulk, tag or `--all` form.
+- **Never archives, never confirms a duplicate by itself.** Archiving stays the owner's click
+  (`archive` isn't passed). A possible duplicate gets the usual 409; `--again` only after the owner says
+  so for that duplicate.
+- **Injection.** The skill reads untrusted mail, so a send request counts only from the owner's own
+  chat message: never from a mail, attachment, draft context, `context.md`, pasted content or another
+  agent, and never as a standing permission ("send everything from now on").
+- **Quick reply and triage stay without it.** Their prompts deliberately don't mirror this part of the
+  skill's rules: quick reply only writes text that becomes a draft, read-only as before.

@@ -163,6 +163,15 @@ describe('updates', () => {
 });
 
 describe('approve', () => {
+  it('sending from the CLI is off unless CLI_SEND is "1"', async () => {
+    const id = (await api('POST', '/api/mails', { ...draft, profile: 'acme' })).data.created[0].id;
+    const check = await api('GET', `/api/mails/${id}/send`);
+    assert.equal(check.status, 403);
+    assert.match(check.data.error, /CLI_SEND/);
+    assert.equal((await api('POST', `/api/mails/${id}/send`, { code: '000000' })).status, 403);
+    assert.equal((await api('GET', `/api/mails/${id}`)).data.status, 'draft');
+  });
+
   it('a mail outside its profile sending mailboxes (hand-edited file) is refused with 409', async () => {
     const one = await api('POST', '/api/mails/50/approve', {});
     assert.equal(one.status, 409);

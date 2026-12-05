@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
@@ -28,7 +29,7 @@ import { notify } from './notify.ts';
 import { QuickReplies, QuickReplyError, type QuickMessage, type QuickOriginal } from './quickreply.ts';
 
 class HttpError extends Error {
-  readonly status: 400 | 404 | 409;
+  readonly status: 400 | 403 | 404 | 409;
   /** Extra fields for the JSON error body (e.g. the overlaps of a possible duplicate). */
   readonly details?: Record<string, unknown>;
 
@@ -739,7 +740,7 @@ const duplicateCheck = (mail: Mail, together: Set<number>, confirmed: boolean): 
  * `archive`: archive the conversation once the reply is sent (only replies have one); `archiveSender`:
  * also every other inbox message from its recipients (it implies `archive`).
  */
-const approve = (mail: Mail, duplicates: Overlap[], archive: boolean, archiveSender = false) => {
+const approve = (mail: Mail, duplicates: Overlap[], archive: boolean, archiveSender = false, via?: string) => {
   requireStatus(mail, ['draft'], 'approve');
   const mb = mailboxOf(mail);
   if (!canSend(mb)) throw new HttpError(409, `Cannot approve #${mail.id}: mailbox ${mb.id} <${mb.from.address}> is ${cantSendReason(mb)}`);
@@ -753,7 +754,8 @@ const approve = (mail: Mail, duplicates: Overlap[], archive: boolean, archiveSen
   mail.lastError = undefined;
   mail.archive = mail.reply ? archive || archiveSender : undefined;
   mail.archiveSender = mail.reply && archiveSender ? true : undefined;
-  store.record(mail, 'approved', mail.archiveSender ? "archive the conversation and the recipient's other inbox messages after sending" : mail.archive ? 'archive the conversation after sending' : undefined);
+  const detail = mail.archiveSender ? "archive the conversation and the recipient's other inbox messages after sending" : mail.archive ? 'archive the conversation after sending' : undefined;
+  store.record(mail, 'approved', [via, detail].filter(Boolean).join('; ') || undefined);
 };
 
 app.post('/api/mails/:id/approve', async (c) => {
@@ -787,6 +789,53 @@ app.post('/api/approve', async (c) => {
   const senders = new Set(Array.isArray(archiveSender) ? archiveSender.map(Number) : []);
   mails.forEach((m, i) => approve(m, duplicates[i], archived.has(m.id), senders.has(m.id)));
   return c.json({ approved: mails.map((m) => m.id) });
+});
+
+/**
+ * Sending from the CLI (settings.CLI_SEND = "1", off by default): the owner asked Claude in chat to send
+ * this draft and said yes to its preview, typically over Remote Control where the UI is out of reach.
+ * The code is a hash of everything that decides what goes out, so a draft changed after the preview is
+ * refused. One mail per call, never archives, and a possible duplicate needs its own confirmation.
+ * The owner's yes itself is the skill's rule; the server can't tell it apart (docs/decisions.md).
+ */
+const sendCode = (mail: Mail) =>
+  createHash('sha256')
+    .update(JSON.stringify([
+      mail.id, mailboxOf(mail).id, mailProfile(mail), mail.signature ?? null, mail.to, mail.cc, mail.bcc, mail.replyTo ?? null,
+      mail.subject, mail.body, (mail.attachments ?? []).map((a) => [a.id, a.filename, a.size]),
+      mail.reply?.messageId ?? null, mail.reply?.quote ?? null, (mail.covers ?? []).map((cv) => cv.messageId),
+    ]))
+    .digest('hex')
+    .slice(0, 6);
+
+const requireCliSend = () => {
+  if (!config.cliSend) throw new HttpError(403, 'Sending from the CLI is off (settings.CLI_SEND in config.json). The owner approves it in the UI.');
+};
+
+app.get('/api/mails/:id/send', (c) => {
+  requireCliSend();
+  const mail = findMail(c);
+  const mb = mailboxOf(mail);
+  const problems = [
+    mail.status === 'draft' ? '' : `it is ${mail.status}, only a draft can be sent`,
+    canSend(mb) ? '' : `mailbox ${mb.id} <${mb.from.address}> is ${cantSendReason(mb)}`,
+    sendFromProblem(config, mail.profile, mb.id) ?? '',
+  ].filter(Boolean);
+  const duplicates = goneOut(overlapsFor(mail, store.all()));
+  return c.json({ id: mail.id, code: sendCode(mail), problems, duplicates: duplicates.map(describeOverlap), undoSeconds: config.queue.undoSeconds });
+});
+
+app.post('/api/mails/:id/send', async (c) => {
+  requireCliSend();
+  const mail = findMail(c);
+  const { code, confirmDuplicate } = await readJson<{ code?: string; confirmDuplicate?: boolean }>(c);
+  requireStatus(mail, ['draft'], 'send');
+  if (typeof code !== 'string' || code.trim().toLowerCase() !== sendCode(mail)) {
+    throw new HttpError(409, `The code does not match #${mail.id} as it is now: it changed since the preview, or the code is wrong. Show it to the owner again (mailordomo send ${mail.id}).`);
+  }
+  approve(mail, duplicateCheck(mail, new Set(), confirmDuplicate === true), false, false, `from the CLI on the owner's confirmed request (code ${sendCode(mail)})`);
+  notify(`#${mail.id} to ${mail.to.join(', ')} "${mail.subject}" was approved from Claude Code`, { id: mail.id, title: 'Mailordomo — sending' });
+  return c.json({ ...withFrom({ ...mail, ...profileFields(mail) }), undoSeconds: config.queue.undoSeconds });
 });
 
 app.post('/api/mails/:id/unapprove', (c) => {

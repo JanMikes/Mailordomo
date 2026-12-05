@@ -11,8 +11,12 @@ a design decision worth remembering. Planned features are in `docs/roadmap.md`.
 
 ## Non-negotiables
 
-1. **Nothing is sent without the owner's click in the UI.** The CLI and the skill must never
-   approve. Don't add an approve command to `bin/mailordomo.ts`, and don't make drafts auto-approve.
+1. **Nothing is sent without the owner's approval.** That's their click in the UI, or (only with
+   `settings.CLI_SEND` = "1", off by default) `mailordomo send <id> --confirm <code>` after the owner
+   asked in chat to send that draft and said yes to its preview (for Remote Control). Keep it one mail
+   per call, bound to the previewed content, never archiving, never auto-confirming a duplicate. Don't
+   add other approve paths (bulk, by tag, `--all`), and don't make drafts auto-approve. Quick reply and
+   triage never send.
 2. **Credentials never enter git.** Passwords, Google refresh tokens and the Google OAuth client secret
    live only in the macOS Keychain (service `mailordomo`, account = mailbox id, or `google-oauth-client`)
    or `<home>/.env` (chmod 600), or the shell environment. Never print them, put

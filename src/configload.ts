@@ -39,6 +39,7 @@ export const SETTINGS = [
   'TRIAGE', 'TRIAGE_MODEL', 'TRIAGE_ESCALATE_MODEL', 'TRIAGE_TIMEOUT_SECONDS', 'TRIAGE_CONCURRENCY',
   'TRIAGE_MAX_AGE_DAYS', 'TRIAGE_REMIND_HOURS', 'TRIAGE_HOURS', 'TRIAGE_WEEKENDS', 'CLAUDE_BIN',
   'QUICK_REPLY', 'QUICK_REPLY_PRESET',
+  'CLI_SEND',
   'BACKUP', 'BACKUP_DIR', 'BACKUP_KEEP',
   'MAILORDOMO_KEYCHAIN',
 ] as const;
@@ -676,6 +677,10 @@ export function loadConfig(opts: LoadOptions = {}) {
       dir: setting('BACKUP_DIR') ? expandPath(setting('BACKUP_DIR')!, home) : undefined,
       keep: Math.max(1, int('BACKUP_KEEP', 14)),
     },
+
+    // `mailordomo send <id> --confirm <code>`: Claude may approve a draft the owner asked it to send and
+    // confirmed in chat (for Remote Control, when the UI is out of reach). Off unless CLI_SEND=1.
+    cliSend: setting('CLI_SEND') === '1',
 
     notify: setting('MAILER_NOTIFY') !== '0',
     // Builds and "sends" messages without touching SMTP/IMAP.
