@@ -56,17 +56,19 @@ export interface ClaudeResult {
 /**
  * Only what the CLI needs to find its login. Not the mailer's own environment: it may hold mailbox
  * passwords (MAILBOX_<ID>_PASSWORD), and an ANTHROPIC_API_KEY would switch it from the subscription to API billing.
+ * Auto-memory is off: the owner's notes from other sessions in that repo stay out of a run on untrusted mail.
  */
 export function childEnv(): NodeJS.ProcessEnv {
   const keep = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'CLAUDE_CONFIG_DIR'];
-  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
   for (const k of keep) if (process.env[k]) env[k] = process.env[k];
   return env;
 }
 
 /**
- * The locked-down flags: no built-in tools, no MCP servers, no settings files (so no hooks, plugins or
- * permission rules from the owner's setup), no skills or commands, no CLAUDE.md (--safe-mode).
+ * The locked-down flags: no settings files (so no hooks, plugins or permission rules from the owner's
+ * setup), no skills or commands, only the MCP servers given here, our own system prompt. Without
+ * `readOnly`: no tools at all and --safe-mode; with it: only those read-only tools, dontAsk.
  */
 export function claudeArgs(run: Omit<ClaudeRun, 'bin' | 'prompt' | 'cwd' | 'timeoutSeconds' | 'onSpawn'>): string[] {
   return [

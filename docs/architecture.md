@@ -336,7 +336,10 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
     `<mail-data-NONCE>` markers (the nonce is in the system prompt).
   - No Bash, Edit, Write, WebFetch or WebSearch, so nothing is changed, run or fetched. `--safe-mode`
     isn't used here because it turns MCP servers off; CLAUDE.md isn't loaded in this mode either, and the
-    prompt points the model at the repo's CLAUDE.md/README.
+    prompt points the model at the repo's CLAUDE.md/README. Auto-memory is off for every run
+    (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the child's environment).
+  - Tested with the real CLI: the deny rules hold in `--add-dir` repos too (Read denied, Grep and Glob
+    don't list the files).
   The model only returns `{body, note, resolves, settledByThem, suspicious}`. A run takes about 5–10 s with
   a lookup or two (Opus, low effort); the limit is 300 s.
 - The system prompt (`systemPrompt`) says what it can read and when to (history when earlier contact
@@ -362,7 +365,8 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
 - **Sessions.** A run starts a saved Claude session (`--session-id`, `--name "Mail: <subject>"`) in the
   profile's first plain repo (else the home directory), so it's listed in that project's `claude --resume`.
   The draft stores `quickReply: {session, cwd, preset}`. A continued session runs in today's workspace,
-  not the stored cwd (resuming works from any directory; the file tools only ever see the repos). "Tell Claude…" on a reply draft
+  not the stored cwd (resuming works from any directory; the file tools only ever see the repos); the
+  stored cwd is kept, as the transcript is filed under it and "Continue in terminal" cds there. "Tell Claude…" on a reply draft
   (`POST /api/mails/:id/quick-reply {instruction, preset?}`) continues it with `--resume` and only the
   instruction and the current text (an edited draft included); a draft without a session (e.g. from
   Claude Code) gets a new one with the conversation. The next Quick reply in the same conversation

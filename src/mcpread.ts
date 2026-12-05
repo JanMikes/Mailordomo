@@ -75,11 +75,25 @@ const compact = (value: unknown): unknown => {
   return value;
 };
 
-/** The inbox overview, cut down to what's waiting (the API returns every item and its state). */
+interface FollowUpView {
+  id: number; kind: string; what: string; state: string; due?: string; dueAt?: string;
+  thread?: { subject?: string; people?: unknown }; mail?: { subject?: string }; reply?: { from?: string; date?: string; snippet?: string };
+}
+
+/**
+ * Cut down to what helps write a reply: the inbox overview to what's waiting (the API returns every
+ * item and its state); follow-ups without their message-id lists (a long list would hit the cap).
+ */
 const shape = (tool: string, data: unknown): unknown => {
   if (tool === 'inbox') {
     const items = (data as { items?: { state?: string }[] }).items ?? [];
     return items.filter((i) => i.state === 'needs-reply' || i.state === 'drafted');
+  }
+  if (tool === 'followups') {
+    return (data as FollowUpView[]).map((f) => ({
+      id: `F${f.id}`, kind: f.kind, what: f.what, state: f.state, due: f.due, dueAt: f.dueAt,
+      subject: f.thread?.subject ?? f.mail?.subject, people: f.thread?.people, reply: f.reply,
+    }));
   }
   return data;
 };

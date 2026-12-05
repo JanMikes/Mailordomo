@@ -602,7 +602,8 @@ export class QuickReplies {
   /** Runs a turn, continuing `session` when there is one; when Claude no longer has it, starts afresh. The id the CLI reports wins (it goes into a shell command the owner copies, so only a UUID). */
   /**
    * A continued session runs in today's workspace, not the one it was saved with: resuming works from
-   * any directory, and the file tools must only ever see the profile's repos.
+   * any directory, and the file tools must only ever see the profile's repos. The stored cwd stays (the
+   * transcript is filed under it, and "Continue in terminal" cds there).
    */
   private async turn(run: Run, preset: QuickReplyPreset, profileId: string, name: string, session: QuickReplySession | undefined, next: string, fresh: () => string) {
     const nonce = crypto.randomBytes(8).toString('hex');
@@ -613,7 +614,7 @@ export class QuickReplies {
       try {
         const result = await this.ask(run, preset, { system, prompt: next, cwd, readOnly, resume: session.session });
         run.resumed = true;
-        return { output: result.output, session: { session: uuidOr(result.sessionId, session.session), cwd, preset: preset.id }, system };
+        return { output: result.output, session: { session: uuidOr(result.sessionId, session.session), cwd: session.cwd, preset: preset.id }, system };
       } catch (err) {
         if (!(err instanceof ClaudeError) || !/no conversation found/i.test(err.message)) throw err;
         // Claude Code cleaned the old session up: start a new one with everything in it.

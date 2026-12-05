@@ -729,7 +729,8 @@ behave close to "Copy for Claude", in read-only mode. See `docs/architecture.md`
   links, addresses, numbers and key-like strings the owner didn't give. Tested with an invented mail
   that asked for the `.env` password: left out and flagged.
 - **`--safe-mode` only for triage.** It also disables MCP servers. Quick replies rely on
-  `--setting-sources ""` (no hooks, plugins, allow rules) and `--disable-slash-commands` (no skills);
+  `--setting-sources ""` (no hooks, plugins, allow rules), `--disable-slash-commands` (no skills) and
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` (none of the owner's memory notes from that repo);
   `--bare` would be tighter but needs an API key instead of the subscription.
 - **Gaps are flagged.** With lookups, the model marks what it couldn't find as `[CHECK: …]`; the
   context lists such gaps so one isn't approved by accident.
