@@ -1659,6 +1659,26 @@ export function appendToSent(mailbox: MailboxConfig, raw: Buffer, date: Date): P
 }
 
 /**
+ * For a mailbox whose server files sent mail itself (Gmail, `appendSent` off): the Sent folder if the
+ * message is there, else undefined. Read-only.
+ */
+export function findInSent(mailbox: MailboxConfig, messageId: string): Promise<string | undefined> {
+  if (config.dryRun) return Promise.resolve('(dry-run)');
+  return withImap(mailbox, async (client) => {
+    const folder = await findSentFolder(mailbox, client);
+    const found = await inFolder(
+      client,
+      folder,
+      async () => {
+        const uids = await client.search({ header: { 'message-id': messageId } }, { uid: true });
+        return Array.isArray(uids) && uids.length > 0;
+      },
+    );
+    return found ? folder : undefined;
+  });
+}
+
+/**
  * Sets \Answered on the original after its reply was sent, as Apple Mail does (the reply arrow).
  * Looks in the mailbox and folder the original was read from first; it may have been archived since.
  */

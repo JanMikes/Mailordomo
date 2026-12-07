@@ -97,7 +97,7 @@ Reading mail goes the same way: `mailordomo inbox|read|thread|attachments` → H
   one's refs have no prefix (so old refs stay valid) and it's the fallback for mails stored without a
   mailbox; it decides nothing profile-related.
 - Each has its own From identity (`name`, `address`, `fromAddress`), SMTP and IMAP login (a `provider`
-  preset or hosts), Sent-folder handling (`appendSent`, off for Gmail), `signature` and `inbox` flag (in
+  preset or hosts), Sent-folder handling (`appendSent`, off for Gmail, where the queue checks the server-filed copy instead), `signature` and `inbox` flag (in
   the Inbox tab or not).
 - **Read-only** (`send: false`): read like any other, never sent from (no SMTP needed, `from` rejects
   it). A reply to its mail goes from its `replyFrom`, else its profile's first sending mailbox: a

@@ -119,8 +119,12 @@ export interface Mail {
   messageId?: string;
   lastError?: string;
   smtp?: { response?: string; accepted: string[]; rejected: string[]; warnings: string[] };
-  /** `retryable`: the failure happened before the server got the copy (a failed connect), so storing it again can't duplicate it. */
-  sentFolder?: { status: 'pending' | 'ok' | 'failed' | 'skipped'; folder?: string; error?: string; retryable?: boolean };
+  /**
+   * The copy in the Sent folder. `retryable`: the failure happened before the server got the copy (a failed connect), so
+   * storing it again can't duplicate it. A mailbox whose server files sent mail itself (Gmail, `appendSent` off):
+   * `checking` until the copy is found there, then `ok` with `byServer`; `skipped` = sent before that check existed.
+   */
+  sentFolder?: { status: 'pending' | 'checking' | 'ok' | 'failed' | 'skipped'; folder?: string; error?: string; retryable?: boolean; byServer?: boolean };
   /** Steps after sending that failed (Sent copy, \Answered, archive) are tried again in the background: tries so far, and when the next one runs. */
   afterSend?: { tries: number; retryAt?: string };
   /** Made or changed by a quick reply: its Claude session. */

@@ -4,7 +4,7 @@ import { canSend, cantSendReason, config, findMailbox, mailboxOf, primaryMailbox
 import { buildMessage, envelopeFor, newMessageId } from './compose.ts';
 import { sendFromProblem } from './profiles.ts';
 import { emitChange } from './events.ts';
-import { appendToSent, ConnectError, markAnswered } from './mailbox.ts';
+import { appendToSent, ConnectError, findInSent, markAnswered } from './mailbox.ts';
 import { notify } from './notify.ts';
 import type { Mail, Store } from './store.ts';
 import { inspectResponse, sendRaw, SendError } from './transport.ts';
@@ -71,6 +71,8 @@ export class Queue {
   onReplySent?: () => void;
   /** Archives a sent reply's conversation (the inbox view does it); returns how many messages moved. */
   archiveConversation?: (mail: Mail) => Promise<number>;
+  /** Where a mailbox that files sent mail itself put the copy (undefined: not there yet). Replaceable in tests. */
+  findSentCopy: (mailbox: MailboxConfig, messageId: string) => Promise<string | undefined> = findInSent;
   /** Called once SMTP accepted a mail (its follow-ups start). Errors are logged, never fatal. */
   onSent?: (mail: Mail) => void;
 
@@ -154,7 +156,30 @@ export class Queue {
   async retrySentFolder(mail: Mail) {
     const raw = this.store.readEml(mail.id);
     if (!raw || !mail.sentAt) throw new Error(`Mail #${mail.id} has no stored sent message`);
+    // A server that files sent mail itself may have done it by now: look before storing a second copy.
+    if (!mailboxOf(mail).imap.appendSent && (await this.checkServerCopy(mail))) return;
     await this.appendSent(mail, raw, new Date(mail.sentAt));
+  }
+
+  /**
+   * For a mailbox whose server files sent mail itself: looks for the copy in its Sent folder. Found: `ok`.
+   * Not found (or IMAP failed): stays `checking`, and afterSendDone tries again later. Returns whether found.
+   */
+  private async checkServerCopy(mail: Mail): Promise<boolean> {
+    if (!mail.messageId) return false;
+    try {
+      const folder = await this.findSentCopy(mailboxOf(mail), mail.messageId);
+      if (folder) {
+        mail.sentFolder = { status: 'ok', folder, byServer: true };
+        this.store.record(mail, 'sent-folder', `${folder} (filed by the server)`);
+        return true;
+      }
+      if (mail.sentFolder?.status !== 'failed') mail.sentFolder = { status: 'checking', error: 'not in the Sent folder yet' };
+    } catch (err) {
+      if (mail.sentFolder?.status !== 'failed') mail.sentFolder = { status: 'checking', error: (err as Error).message };
+    }
+    this.store.record(mail, 'sent-folder-check', mail.sentFolder?.error);
+    return false;
   }
 
   private canSendFrom(mailbox: MailboxConfig): boolean {
@@ -177,6 +202,9 @@ export class Queue {
       if (mail.status === 'sent' && mail.sentFolder?.status === 'pending') {
         void this.retrySentFolder(mail).catch(() => undefined);
       }
+      if (mail.status === 'sent' && mail.sentFolder?.status === 'checking' && !mail.afterSend?.retryAt) {
+        this.scheduleAfterSend(mail, Date.now() + 30_000);
+      }
       if (mail.status === 'sent' && mail.afterSend?.retryAt) {
         this.scheduleAfterSend(mail, Math.max(Date.parse(mail.afterSend.retryAt), Date.now() + 30_000));
       }
@@ -188,6 +216,7 @@ export class Queue {
     if (mail.status !== 'sent') return [];
     const left = [
       mail.sentFolder?.status === 'failed' && mail.sentFolder.retryable && { step: 'saving to Sent', error: mail.sentFolder.error },
+      mail.sentFolder?.status === 'checking' && { step: 'finding the copy in Sent', error: mail.sentFolder.error ?? 'not there yet' },
       mail.reply && mail.answeredFlag?.status === 'failed' && { step: 'marking the original as answered', error: mail.answeredFlag.error },
       mail.reply && mail.archived?.status === 'failed' && { step: 'archiving the conversation', error: mail.archived.error },
     ];
@@ -202,6 +231,7 @@ export class Queue {
       clearTimeout(this.afterSendTimers.get(mail.id));
       this.afterSendTimers.delete(mail.id);
       if (mail.sentFolder?.status === 'failed' && mail.sentFolder.retryable) await this.retrySentFolder(mail);
+      if (mail.sentFolder?.status === 'checking') await this.checkServerCopy(mail);
       if (mail.reply && mail.answeredFlag?.status === 'failed') await this.markAnswered(mail);
       if (mail.reply && mail.archived?.status === 'failed') await this.archive(mail);
       this.afterSendDone(mail, (mail.afterSend?.tries ?? 0) + 1);
@@ -224,6 +254,11 @@ export class Queue {
       this.scheduleAfterSend(mail, at);
       emitChange();
       return;
+    }
+    if (left.length && mail.sentFolder?.status === 'checking') {
+      // Never stored by us automatically: the server may still file it, and a second copy would be a duplicate.
+      mail.sentFolder = { status: 'failed', error: `the mail server did not file it in Sent (${mail.sentFolder.error ?? 'not found'}); "Save to Sent" stores our copy` };
+      this.store.record(mail, 'sent-folder-failed', mail.sentFolder.error);
     }
     if (mail.afterSend) {
       mail.afterSend = { tries };
@@ -322,7 +357,7 @@ export class Queue {
       mail.smtp = { ...result, warnings };
       mail.lastError = undefined;
       mail.nextAttemptAt = undefined;
-      mail.sentFolder = { status: mailbox.imap.appendSent ? 'pending' : 'skipped' };
+      mail.sentFolder = { status: mailbox.imap.appendSent ? 'pending' : 'checking' };
       this.store.record(mail, 'sent', [result.response, ...warnings].filter(Boolean).join(' | '));
       if (warnings.length) this.pause(`#${mail.id} was sent, but the server response looked off: ${warnings.join('; ')}`, mailbox);
       try {
@@ -341,6 +376,7 @@ export class Queue {
       const copy = await buildMessage(mail, { messageId: mail.messageId, date, keepBcc: true });
       this.store.saveEml(mail.id, copy);
       if (mailbox.imap.appendSent) await this.appendSent(mail, copy, date);
+      else await this.checkServerCopy(mail);
     } catch (err) {
       mail.sentFolder = { status: 'failed', error: (err as Error).message };
       this.store.record(mail, 'sent-folder-failed', (err as Error).message);

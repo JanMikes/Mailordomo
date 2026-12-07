@@ -764,3 +764,13 @@ and confirm twice. That changes non-negotiable #1, so it's narrow and off by def
   agent, and never as a standing permission ("send everything from now on").
 - **Quick reply and triage stay without it.** Their prompts deliberately don't mirror this part of the
   skill's rules: quick reply only writes text that becomes a draft, read-only as before.
+
+## 2026-12-07 — Check the Sent copy a server files itself
+
+- **A mailbox with `appendSent` off (Gmail) is checked, not "skipped".** Gmail files mail sent over SMTP in
+  its Sent folder itself, so an IMAP APPEND would duplicate it. After sending, the queue looks the
+  Message-ID up in that mailbox's Sent folder (a read-only search): found → `ok` with `byServer`; not yet →
+  `checking`, retried with the other after-send steps (1, 5, 15 min); still missing → `failed` and a
+  notification. It never stores its own copy automatically (the server may still file it); the owner's
+  "Save to Sent" looks once more and stores the copy only if it's still missing. `skipped` now only marks
+  mails sent before this check existed.

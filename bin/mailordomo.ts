@@ -240,7 +240,7 @@ interface Mail {
   sentAt?: string;
   lastError?: string;
   smtp?: { response?: string; warnings: string[] };
-  sentFolder?: { status: string; folder?: string; error?: string };
+  sentFolder?: { status: string; folder?: string; error?: string; byServer?: boolean };
   reply?: { messageId: string; from: string; date: string; subject: string; ref?: string; quote: boolean };
   covers?: { messageId: string; from?: string; subject: string; date?: string }[];
   answeredFlag?: { status: string; folder?: string; error?: string };
@@ -602,7 +602,7 @@ function printMail(m: Mail, { history = true } = {}) {
     ['Sent', m.sentAt],
     ['SMTP', m.smtp?.response],
     ['Warnings', m.smtp?.warnings.join('; ') || undefined],
-    ['Sent folder', m.sentFolder && `${m.sentFolder.status}${m.sentFolder.folder ? ` (${m.sentFolder.folder})` : ''}${m.sentFolder.error ? `: ${m.sentFolder.error}` : ''}`],
+    ['Sent folder', m.sentFolder && sentFolderText(m.sentFolder)],
     ['Error', m.lastError],
     ['Answered', m.answeredFlag && `${m.answeredFlag.status}${m.answeredFlag.folder ? ` (${m.answeredFlag.folder})` : ''}${m.answeredFlag.error ? `: ${m.answeredFlag.error}` : ''}`],
     ['Preview', url(m.id)],
@@ -615,6 +615,14 @@ function printMail(m: Mail, { history = true } = {}) {
     console.log('History:');
     for (const e of m.events) console.log(`  ${e.at.replace('T', ' ').slice(0, 19)}  ${e.type}${e.detail ? ` — ${e.detail}` : ''}`);
   }
+}
+
+/** The "Sent folder" line: where the copy is, or why it isn't there (yet). */
+function sentFolderText(sf: NonNullable<Mail['sentFolder']>): string {
+  if (sf.status === 'ok') return `ok (${sf.folder}${sf.byServer ? ', filed by the mail server' : ''})`;
+  if (sf.status === 'checking') return `filed by the mail server, checking it is there${sf.error ? ` (${sf.error})` : ''}`;
+  if (sf.status === 'skipped') return 'filed by the mail server (sent before Mailordomo checked it)';
+  return `${sf.status}${sf.folder ? ` (${sf.folder})` : ''}${sf.error ? `: ${sf.error}` : ''}`;
 }
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '?');

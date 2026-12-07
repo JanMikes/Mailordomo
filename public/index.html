@@ -1038,7 +1038,13 @@ function noticeFor(m) {
       return '<div class="notice"><span class="grow">Sending now…</span></div>';
     case 'sent': {
       const sf = m.sentFolder ?? {};
-      const folder = sf.status === 'ok' ? `Saved to your “${esc(sf.folder)}” folder.` : sf.status === 'failed' ? `<b>Not saved to the Sent folder:</b> ${esc(sf.error)}` : sf.status === 'pending' ? 'Saving to the Sent folder…' : '';
+      const folder =
+        sf.status === 'ok' ? `${sf.byServer ? 'The mail server filed it in' : 'Saved to'} your “${esc(sf.folder)}” folder.`
+        : sf.status === 'failed' ? `<b>Not saved to the Sent folder:</b> ${esc(sf.error)}`
+        : sf.status === 'pending' ? 'Saving to the Sent folder…'
+        : sf.status === 'checking' ? 'The mail server files it in Sent; checking it’s there…'
+        : sf.status === 'skipped' ? 'The mail server files it in Sent (not checked: sent before Mailordomo checked).'
+        : '';
       const warn = m.smtp?.warnings?.length ? `<div class="notice warn"><span class="grow">${m.smtp.warnings.map(esc).join('<br>')}</span></div>` : '';
       const ar = m.archived;
       const archived = ar?.status === 'ok' ? ` Conversation archived (${ar.messages} message${ar.messages === 1 ? '' : 's'}).` : m.archive && !ar ? ' Archiving the conversation…' : '';
