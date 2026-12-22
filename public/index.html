@@ -129,8 +129,8 @@
   .bulk { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--paper); font-size: 13px; color: var(--ink-2); }
   .bulk label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 
-  .list { flex: 1; overflow-y: auto; }
-  .item { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
+  .list { flex: 1; overflow: hidden auto; }
+  .item { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
   .item:hover { background: #FAFBFD; }
   .item.selected { background: var(--sel); }
   .item.selected::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--navy); }
@@ -144,8 +144,12 @@
   .when { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
   .subj { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .snippet { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row3 { display: flex; gap: 8px; align-items: center; min-width: 0; }
-  .row3 .snippet { flex: 1; }
+  /* Tags have a line of their own under the snippet, only when there are any; they wrap, never widen the list. */
+  .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 4px; }
+  .tags:empty { display: none; }
+  .tags .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tags .tag.fu { max-width: min(100%, 240px); }
+  .row1 .tag, .row1 .prio { align-self: center; }
   .tag { flex: none; font-size: 11px; font-weight: 600; color: var(--ink-2); background: var(--paper); border: 1px solid var(--line); padding: 0 7px; border-radius: 99px; }
   .tag.mbox { color: var(--navy); background: var(--sel); border-color: transparent; }
   .t-warn { color: var(--amber); } .t-bad { color: var(--red); } .t-ok { color: var(--mint); }
@@ -359,11 +363,13 @@
   #toast.error { background: var(--red); }
   #toast button { background: rgba(255, 255, 255, .14); border-color: transparent; color: #fff; padding: 4px 10px; font-size: 12px; }
   #toast button:hover { background: rgba(255, 255, 255, .26); }
-  /* Emergency stop after approving: big, red, impossible to miss. */
-  #toast.stop { padding: 10px 10px 10px 18px; font-size: 14px; gap: 18px; }
-  #toast.stop button { background: var(--red); color: #fff; font-size: 14px; font-weight: 700; padding: 9px 16px; }
-  #toast.stop button:hover { background: #A52C26; }
-  #toast.stop kbd { border-color: #fff; opacity: .7; }
+  /* Emergency stop after approving: big, red, impossible to miss. Its own strip, so no message replaces it. */
+  #stopStrip { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 18px; background: var(--ink); color: #fff; padding: 10px 10px 10px 18px; border-radius: 10px; font-size: 14px; max-width: min(760px, 94vw); box-shadow: 0 10px 30px -10px rgba(28, 33, 80, .5); }
+  #stopStrip[hidden] { display: none; }
+  #stopStrip button { flex: none; background: var(--red); border-color: transparent; color: #fff; font-size: 14px; font-weight: 700; padding: 9px 16px; }
+  #stopStrip button:hover { background: #A52C26; }
+  #stopStrip kbd { border-color: #fff; opacity: .7; }
+  #stopStrip:not([hidden]) ~ #toast { bottom: 88px; }
   button.stop { background: var(--red); border-color: var(--red); color: #fff; }
   button.stop:hover { background: #A52C26; border-color: #A52C26; }
 
@@ -416,6 +422,7 @@
   <section class="detail" id="detail"></section>
 </main>
 <div id="sessPop" role="dialog" aria-label="Claude sessions" tabindex="-1" hidden></div>
+<div id="stopStrip" role="status" aria-live="polite" hidden><span id="stopText"></span><button id="stopBtn">Stop sending <kbd>U</kbd></button></div>
 <div id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastAction" hidden></button></div>
 
 <script>
@@ -440,6 +447,8 @@ function store(key, value) {
 const state = {
   tab: 'draft', tag: '', mails: [], status: null, selectedId: null, checked: new Set(),
   editing: false, previewMode: 'html', lastPreviewKey: null, lastListKey: null, lastScrolledId: null, busy: false,
+  // The mail version the detail pane really shows, and the one it's loading (previewKey).
+  shownKey: null, loadingKey: null,
   inbox: null, inboxFilter: 'needs', inboxSel: null, threads: new Map(), notes: {},
   // The person page (#p/<address>) over the detail pane, the hash to go back to, cached /api/person views,
   // conversations opened there, and their lazily loaded threads.
@@ -617,36 +626,21 @@ function visible() {
 }
 
 // ---------- toast ----------
-let toastTimer, toastTicker, toastAction = null;
-/**
- * `until` (ms timestamp) keeps the toast up until then; `message` may then be a function of the
- * seconds left. `stop: true` renders the action as the big red emergency-stop button.
- */
-function toast(message, { error = false, action, until, stop = false } = {}) {
+let toastTimer, toastAction = null;
+/** A short message, with one optional action (`U` runs it). Stopping an approved mail has its own strip (renderStop). */
+function toast(message, { error = false, action } = {}) {
   const el = $('toast');
   const btn = $('toastAction');
   clearTimeout(toastTimer);
-  clearInterval(toastTicker);
   toastAction = action ?? null;
   btn.hidden = !action;
-  if (action) btn.innerHTML = esc(action.label) + (stop ? ' <kbd>U</kbd>' : '');
-  const paint = () => {
-    const left = until ? Math.max(0, Math.ceil((until - Date.now()) / 1000)) : 0;
-    $('toastText').textContent = typeof message === 'function' ? message(left) : message;
-  };
-  paint();
-  el.className = 'show' + (error ? ' error' : '') + (stop ? ' stop' : '');
-  const hide = () => { clearInterval(toastTicker); el.className = ''; toastAction = null; };
-  if (until) {
-    toastTicker = setInterval(paint, 250);
-    toastTimer = setTimeout(hide, Math.max(0, until - Date.now()) + 600);
-  } else {
-    toastTimer = setTimeout(hide, action ? 8000 : error ? 7000 : 2600);
-  }
+  if (action) btn.innerHTML = `${esc(action.label)} <kbd>U</kbd>`;
+  $('toastText').textContent = message;
+  el.className = 'show' + (error ? ' error' : '');
+  toastTimer = setTimeout(() => { el.className = ''; toastAction = null; }, action ? 8000 : error ? 7000 : 2600);
 }
 $('toastAction').addEventListener('click', () => {
   const action = toastAction;
-  clearInterval(toastTicker);
   $('toast').className = '';
   toastAction = null;
   action?.run();
@@ -915,7 +909,7 @@ function renderList() {
   if (rebuild) {
     el._html = undefined;
     el.innerHTML = list.map((m) => `<div class="item" data-id="${m.id}"><div class="lead"></div><div style="min-width:0">
-      <div class="row1"><span class="who"></span><span class="when"></span></div><div class="subj"></div><div class="row3"></div></div></div>`).join('');
+      <div class="row1"><span class="who"></span><span class="prof-slot"></span><span class="when"></span></div><div class="subj"></div><div class="snippet"></div><div class="tags"></div></div></div>`).join('');
   }
   list.forEach((m, i) => {
     const item = el.children[i];
@@ -925,7 +919,9 @@ function renderList() {
     setHtml(item.querySelector('.who'), esc(m.to.map(nameOf).join(', ')));
     setHtml(item.querySelector('.when'), itemWhen(m, i));
     setHtml(item.querySelector('.subj'), `${m.attachments?.length ? '📎 ' : ''}${esc(m.subject)}`);
-    setHtml(item.querySelector('.row3'), `<span class="snippet">${sub}</span>${workTagsHtml(m.work)}${profileTag(m.profile)}${mailboxTag(m.mailbox)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}`);
+    setHtml(item.querySelector('.prof-slot'), profileTag(m.profile));
+    setHtml(item.querySelector('.snippet'), sub);
+    setHtml(item.querySelector('.tags'), `${workTagsHtml(m.work)}${mailboxTag(m.mailbox)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}`);
   });
   if (rebuild || state.lastScrolledId !== state.selectedId) el.querySelector('.item.selected')?.scrollIntoView({ block: 'nearest' });
   state.lastScrolledId = state.selectedId;
@@ -1090,6 +1086,9 @@ function navHtml(m) {
   return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length} ${label}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
 }
 
+/** What the preview shows: the mail, its version and how it's shown. */
+const previewKey = (m) => JSON.stringify([m.id, m.updatedAt, state.previewMode, m.signature ?? '', state.signatures.length]);
+
 async function renderDetail(force) {
   const m = current();
   const el = $('detail');
@@ -1104,8 +1103,10 @@ async function renderDetail(force) {
   const answered = new Set(m.reply ? [m.reply.messageId, ...(m.covers ?? []).map((c) => c.messageId)] : []);
   const head = `<h2>${esc(m.subject)}</h2>${contextHtml(m)}<dl class="envelope">${envelopeHtml(m)}</dl>${mailFollowUpsHtml(m)}${m.to.length <= 3 ? personBlockHtml(personOfMsg({ to: m.to, cc: [] }), { ids: answered, mail: m }) : ''}`;
   const notice = noticeFor(m);
-  const key = JSON.stringify([m.id, m.updatedAt, state.previewMode, m.signature ?? '', state.signatures.length]);
-  if (key === state.lastPreviewKey && !force && el.querySelector('.sheet-head')) {
+  const key = previewKey(m);
+  // Still loading: leave the pane as it is, its header and preview belong together.
+  if (key === state.loadingKey && !force) return;
+  if (key === state.lastPreviewKey && key === state.shownKey && !force && el.querySelector('.sheet-head')) {
     // Refresh bar + header (countdowns) without reloading the preview iframe.
     setHtml(el.querySelector('.actionbar'), bar);
     setHtml(el.querySelector('.head-main'), head);
@@ -1114,10 +1115,15 @@ async function renderDetail(force) {
     return;
   }
   state.lastPreviewKey = key;
-  const full = await api('GET', `/api/mails/${m.id}`).catch(() => m);
-  const plain = state.previewMode === 'text' ? await fetch(`/api/mails/${m.id}/text`).then((r) => r.text()) : '';
-  // The user may have moved on (or opened the editor) while this was loading.
-  if (current()?.id !== m.id || state.editing) return;
+  state.loadingKey = key;
+  const [full, plain] = await Promise.all([
+    api('GET', `/api/mails/${m.id}`).catch(() => m),
+    state.previewMode === 'text' ? fetch(`/api/mails/${m.id}/text`).then((r) => r.text()).catch(() => '(couldn’t load the text)') : '',
+  ]);
+  if (state.loadingKey === key) state.loadingKey = null;
+  // The user may have moved on (another mail, tab or person, or the editor) while this was loading.
+  if (current()?.id !== m.id || previewKey(current()) !== key || state.editing || state.person || state.tab === 'inbox' || state.tab === 'followups') return;
+  state.shownKey = key;
   el.innerHTML = `
     <div class="actionbar"></div>
     <div class="scroll">
@@ -1246,6 +1252,7 @@ async function saveEdit() {
 
 function render(force = false) {
   if (!state.status) return;
+  renderStop();
   renderHeader();
   renderMailboxFilter();
   renderTabs();
@@ -1365,7 +1372,7 @@ function triageTagsHtml(t) {
   if (t.status === 'skipped') return '';
   const [icon, label] = CAT[t.category] ?? CAT.other;
   return [
-    `<span class="tag" title="${esc(`${label}${t.why ? ` · ${t.why}` : ''}`)}">${icon}</span>`,
+    `<span class="tag" title="${esc(`${label}${t.why ? ` · ${t.why}` : ''}`)}">${icon} ${esc(label)}</span>`,
     t.deadline ? `<span class="tag ${deadlineClass(t.deadline)}" title="${esc(deadlineText(t.deadline))}">${esc(deadlineText(t.deadline, { short: true }))}</span>` : '',
     t.suspicious ? '<span class="tag t-bad" title="The mail seems to give instructions to an AI. Its content was classified, never followed.">⚠ suspicious</span>' : '',
   ].join('');
@@ -1426,16 +1433,23 @@ function prioButtonsHtml(item, { retry = false } = {}) {
   return `<div class="prio-set">${set}${extra}</div>`;
 }
 
+/** The conversation's follow-ups in words: the first one, and how many more. */
+function fuTagHtml(list) {
+  if (!list.length) return '';
+  const [f] = list;
+  const title = list.map((x) => `F${x.id} · ${KIND_LABEL[x.kind]}: ${x.what}`).join('\n');
+  return `<span class="tag fu" title="${esc(title)}">${f.kind === 'promise' ? '↗ Promised' : '↙ Waiting'}: ${esc(f.what)}</span>${list.length > 1 ? `<span class="tag" title="${esc(title)}">+${list.length - 1} follow-up${list.length === 2 ? '' : 's'}</span>` : ''}`;
+}
+
 function inboxItemHtml(i) {
   const tags = [
     workTagsHtml(i.work),
-    profileTag(i.profile),
     mailboxTag(i.mailbox),
     repliesOf(i).length ? `<span class="tag t-ok">${repliesOf(i).map((r) => `#${r.id} ${r.status}`).join(', ')}</span>` : '',
     state.inboxFilter === 'all' ? `<span class="tag">${STATE_LABEL[i.state]}</span>` : '',
     i.earlier.length ? `<span class="tag">+${i.earlier.length} earlier</span>` : '',
     i.samePerson?.length ? `<span class="tag" title="Their other conversations in the inbox">+${i.samePerson.length} from them</span>` : '',
-    ...(i.followUps ?? []).map((f) => `<span class="tag" title="${esc(KIND_LABEL[f.kind])}: ${esc(f.what)}">F${f.id}</span>`),
+    fuTagHtml(i.followUps ?? []),
   ].join('');
   const clip = i.attachments.some((a) => !a.inline) ? '📎 ' : '';
   const p = prioOf(i);
@@ -1444,9 +1458,10 @@ function inboxItemHtml(i) {
   return `<div class="item${i.messageId === state.inboxSel ? ' selected' : ''}${pClass}" data-mid="${esc(i.messageId)}">
     <div class="lead"><span class="state-dot" style="background:${i.seen ? 'transparent' : 'var(--navy)'}"></span></div>
     <div style="min-width:0">
-      <div class="row1"><span class="who">${esc(i.author ? `${i.author} · ${nameOf(i.from ?? '?')}` : nameOf(i.from ?? '?'))}</span>${triageBadgeHtml(i.triage)}<span class="when">${relTime(i.date)}</span></div>
+      <div class="row1"><span class="who">${esc(i.author ? `${i.author} · ${nameOf(i.from ?? '?')}` : nameOf(i.from ?? '?'))}</span>${triageBadgeHtml(i.triage)}${profileTag(i.profile)}<span class="when">${relTime(i.date)}</span></div>
       <div class="subj">${clip}${esc(i.subject || '(no subject)')}</div>
-      <div class="row3"><span class="snippet">${esc(i.snippet)}</span>${triage}${tags}</div>
+      <div class="snippet">${esc(i.snippet)}</div>
+      <div class="tags">${triage}${tags}</div>
     </div></div>`;
 }
 
@@ -1773,7 +1788,8 @@ async function inboxAction(action, target) {
   if (action === 'open-draft') return select(Number(target.dataset.id));
   if (action === 'done' || action === 'undone') {
     const list = inboxVisible();
-    const next = list[list.findIndex((x) => x.messageId === item.messageId) + 1];
+    const at = list.findIndex((x) => x.messageId === item.messageId);
+    const next = list[at + 1] ?? list[at - 1];
     const ok = await act(() => api('POST', '/api/inbox/done', { ref: item.messageId, done: action === 'done' }),
       action === 'done' ? [`Marked “no reply needed”`, { action: { label: 'Undo', run: () => act(() => api('POST', '/api/inbox/done', { ref: item.messageId, done: false })) } }] : 'Back in “needs reply”');
     if (ok && action === 'done' && next) selectInbox(next.messageId);
@@ -1791,7 +1807,8 @@ async function inboxAction(action, target) {
 /** "Mark as done": archive the conversation's inbox messages, move on to the next, offer Undo. */
 async function archiveInbox(item) {
   const list = inboxVisible();
-  const next = list[list.findIndex((x) => x.messageId === item.messageId) + 1];
+  const at = list.findIndex((x) => x.messageId === item.messageId);
+  const next = list[at + 1] ?? list[at - 1];
   let archived, dryRun;
   const ok = await act(async () => { ({ archived, dryRun } = await api('POST', '/api/inbox/archive', { ref: item.messageId })); });
   if (!ok) return;
@@ -2037,16 +2054,16 @@ function fuItemHtml(f) {
   const [cls, label] = dueShort(f);
   const mail = f.mail ? `#${f.mail.id} ${f.mail.subject}` : f.thread.subject;
   const tags = [
-    profileTag(f.profile),
     f.resolvingMail ? `<span class="tag t-ok">#${f.resolvingMail.id} ${esc(f.resolvingMail.status)}</span>` : '',
     f.mail && f.mail.status !== 'sent' && f.state === 'after-send' ? `<span class="tag">#${f.mail.id} ${esc(f.mail.status)}</span>` : '',
   ].join('');
   return `<div class="item${f.id === state.fuSel ? ' selected' : ''}" data-fid="${f.id}">
     <div class="lead">${fuIcon(f)}</div>
     <div style="min-width:0">
-      <div class="row1"><span class="who">${esc(peopleOf(f))}</span><span class="when ${cls}">${esc(label)}</span></div>
+      <div class="row1"><span class="who">${esc(peopleOf(f))}</span>${profileTag(f.profile)}<span class="when ${cls}">${esc(label)}</span></div>
       <div class="subj">${esc(f.what)}</div>
-      <div class="row3"><span class="snippet">${f.reply ? `↩ ${esc(nameOf(f.reply.from ?? '?'))}: ${esc(f.reply.snippet ?? '')}` : `${esc(KIND_LABEL[f.kind])} · ${esc(mail)}`}</span>${tags}</div>
+      <div class="snippet">${f.reply ? `↩ ${esc(nameOf(f.reply.from ?? '?'))}: ${esc(f.reply.snippet ?? '')}` : `${esc(KIND_LABEL[f.kind])} · ${esc(mail)}`}</div>
+      <div class="tags">${tags}</div>
     </div></div>`;
 }
 
@@ -2517,33 +2534,73 @@ function neighbour(id) {
   return list[i + 1] ?? list[i - 1];
 }
 
-/** After approving: a red "Stop sending" button that counts down the undo window. */
-function stopToast(ids) {
+// The red "Stop sending" strip: every mail approved here that can still be stopped, not just the last one, whatever
+// other messages come up. A mail leaves it when it starts sending; with sending paused, when its undo window is over
+// (it can still be stopped from Queue).
+const approvedHere = new Map(); // id → end of its undo window (ms)
+function approvedNow(ids) {
   const until = Date.now() + state.status.config.undoSeconds * 1000;
-  const what = ids.length === 1 ? `#${ids[0]}` : `${ids.length} emails`;
-  toast((s) => (s > 0 ? `Approved ${what}. Sending starts in ${s}s.` : `Approved ${what}. Sending now.`), {
-    until,
-    stop: true,
-    action: {
-      label: 'Stop sending',
-      run: () => act(
-        () => Promise.all(ids.map((id) => api('POST', `/api/mails/${id}/unapprove`))),
-        `Stopped. ${ids.length === 1 ? `#${ids[0]} is` : `${ids.length} emails are`} back in drafts.`,
-      ),
-    },
-  });
+  for (const id of ids) approvedHere.set(id, until);
+  renderStop();
+}
+
+function stoppable() {
+  for (const [id, until] of approvedHere) {
+    const m = state.mails.find((x) => x.id === id);
+    const mb = m && mailboxById(m.mailbox);
+    const waits = m?.status === 'queued' && !state.status.queue.paused && !mb?.paused && mb?.canSend !== false;
+    // Not in the lists while another profile is shown: its undo window is all that's known.
+    if (m ? m.status !== 'queued' || (!waits && until <= Date.now()) : until <= Date.now()) approvedHere.delete(id);
+  }
+  return [...approvedHere.keys()];
+}
+
+function renderStop() {
+  if (!state.status) return;
+  const ids = stoppable();
+  $('stopStrip').hidden = !ids.length;
+  if (!ids.length) return;
+  const left = Math.max(0, Math.ceil((Math.min(...ids.map((id) => approvedHere.get(id))) - Date.now()) / 1000));
+  const what = ids.length > 3 ? `${ids.length} emails` : ids.map((id) => `#${id}`).join(', ');
+  $('stopText').textContent = `Approved ${what}. ${left ? `${ids.length > 1 ? 'The first starts' : 'Sending starts'} in ${left}s.` : ids.length > 1 ? 'Sending one by one.' : 'Sending next.'}`;
+  setHtml($('stopBtn'), `Stop ${ids.length > 1 ? `all ${ids.length}` : 'sending'} <kbd>U</kbd>`);
+}
+
+/** Not through act(): a stop must work while something else is still being saved. */
+async function stopSending() {
+  const ids = stoppable();
+  if (!ids.length) return;
+  const results = await Promise.allSettled(ids.map((id) => api('POST', `/api/mails/${id}/unapprove`)));
+  const stopped = ids.filter((_, i) => results[i].status === 'fulfilled');
+  const missed = ids.filter((_, i) => results[i].status === 'rejected');
+  stopped.forEach((id) => approvedHere.delete(id));
+  renderStop();
+  const list = (l) => l.map((id) => `#${id}`).join(', ');
+  const why = missed.length ? results.find((r) => r.status === 'rejected').reason.message : '';
+  toast([stopped.length ? `Stopped. ${list(stopped)} ${stopped.length === 1 ? 'is' : 'are'} back in drafts.` : '', missed.length ? `Couldn’t stop ${list(missed)}: ${why}` : ''].filter(Boolean).join(' '), { error: missed.length > 0 });
+  await refresh(true);
+}
+$('stopBtn').addEventListener('click', stopSending);
+
+/** Only what's on screen can be approved or discarded: while the next mail loads, the pane still shows the one before. */
+function isShown(m) {
+  if (state.shownKey === previewKey(m) && !state.person) return true;
+  toast(`#${m.id} is still loading`);
+  return false;
 }
 
 async function approve(m) {
+  if (!isShown(m)) return;
   const next = neighbour(m.id);
   const archiveSender = state.archiveSender.has(m.id) && senderExtra(m) > 0;
   const ok = await act(() => approveConfirmed(`/api/mails/${m.id}/approve`, { archive: archiveOnSend(m) || archiveSender, archiveSender }));
   if (!ok) return;
-  stopToast([m.id]);
+  approvedNow([m.id]);
   if (next) select(next.id, { switchTab: false });
 }
 
 async function discard(m) {
+  if (!isShown(m)) return;
   const next = neighbour(m.id);
   const ok = await act(() => api('POST', `/api/mails/${m.id}/discard`), [`Discarded #${m.id}`, { action: { label: 'Undo', run: () => act(() => api('POST', `/api/mails/${m.id}/restore`), `Restored #${m.id}`) } }]);
   if (ok) next ? select(next.id, { switchTab: false }) : ((state.selectedId = null), render(true));
@@ -2596,6 +2653,8 @@ $('chips').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-tag]');
   if (!chip) return;
   state.tag = chip.dataset.tag;
+  // Only what's listed can be approved together.
+  state.checked.clear();
   if (!visible().some((m) => m.id === state.selectedId)) state.selectedId = visible()[0]?.id ?? null;
   render(true);
 });
@@ -2613,7 +2672,7 @@ $('bulk').addEventListener('click', (e) => {
   if (ids.length > 1 && !confirm(`Approve ${ids.length} emails? They will be sent one by one.`)) return;
   const archive = ids.filter((id) => archiveOnSend(state.mails.find((m) => m.id === id)));
   const archiveSender = ids.filter((id) => state.archiveSender.has(id) && senderExtra(state.mails.find((m) => m.id === id)) > 0);
-  act(async () => { await approveConfirmed('/api/approve', { ids, archive, archiveSender }); state.checked.clear(); }).then((ok) => ok && stopToast(ids));
+  act(async () => { await approveConfirmed('/api/approve', { ids, archive, archiveSender }); state.checked.clear(); }).then((ok) => ok && approvedNow(ids));
 });
 
 $('list').addEventListener('click', (e) => {
@@ -2766,6 +2825,9 @@ $('checkBtn').addEventListener('click', async () => {
   $('checkBtn').textContent = 'Test connection';
 });
 
+/** The key for shortcuts: Caps Lock doesn't matter. */
+const shortcutKey = (e) => (e.key.length === 1 && !e.shiftKey ? e.key.toLowerCase() : e.key);
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('sessPop').hidden) { e.preventDefault(); return closeSessions(); }
   if (state.editing) {
@@ -2779,35 +2841,41 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const key = shortcutKey(e);
+  // A held key repeats: fine for moving, never for something that acts on one mail after another.
+  if (e.repeat && !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) return;
   const m = current();
-  if (e.key === 'u' && toastAction) { e.preventDefault(); $('toastAction').click(); return; }
+  if (key === 'u' && stoppable().length) { e.preventDefault(); stopSending(); return; }
+  if (key === 'u' && toastAction) { e.preventDefault(); $('toastAction').click(); return; }
   if (state.person) {
-    if (e.key === 'Escape') { e.preventDefault(); closePerson(); return; }
-    if (e.key === 'c') { e.preventDefault(); personAction('copy'); return; }
+    // The mail or message under the person page isn't on screen: its shortcuts must not reach it.
+    if (key === 'Escape') { e.preventDefault(); closePerson(); }
+    if (key === 'c') { e.preventDefault(); personAction('copy'); }
+    return;
   }
   if (state.tab === 'followups') {
     const f = fuCurrent();
-    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (e.key === 'd' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('done', f); }
-    else if (e.key === 'e' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('edit', f); }
-    else if (e.key === 'c' && f) { e.preventDefault(); fuAction('copy', f); }
+    if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (key === 'd' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('done', f); }
+    else if (key === 'e' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('edit', f); }
+    else if (key === 'c' && f) { e.preventDefault(); fuAction('copy', f); }
     return;
   }
   if (state.tab === 'inbox') {
-    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (e.key === 'c' && inboxCurrent()) { e.preventDefault(); copyForClaude(inboxCurrent()); }
-    else if (e.key === 'q' && inboxCurrent() && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
-    else if (e.key === 'd' && inboxCurrent()) { e.preventDefault(); archiveInbox(inboxCurrent()); }
+    if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (key === 'c' && inboxCurrent()) { e.preventDefault(); copyForClaude(inboxCurrent()); }
+    else if (key === 'q' && inboxCurrent() && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
+    else if (key === 'd' && inboxCurrent()) { e.preventDefault(); archiveInbox(inboxCurrent()); }
     return;
   }
-  if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-  else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+  if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); move(1); }
+  else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); move(-1); }
   // preventDefault so the key doesn't also type into the edit form that gains focus.
-  else if (e.key === 'a' && m?.status === 'draft') { e.preventDefault(); approve(m); }
-  else if (e.key === 'e') { e.preventDefault(); renderEdit(); }
-  else if (e.key === 'x' && m?.status === 'draft') { e.preventDefault(); state.checked.has(m.id) ? state.checked.delete(m.id) : state.checked.add(m.id); render(); }
+  else if (key === 'a' && m?.status === 'draft') { e.preventDefault(); approve(m); }
+  else if (key === 'e') { e.preventDefault(); renderEdit(); }
+  else if (key === 'x' && m?.status === 'draft') { e.preventDefault(); state.checked.has(m.id) ? state.checked.delete(m.id) : state.checked.add(m.id); render(); }
 });
 
 /** "#p/<address>": the person page. */
@@ -2854,7 +2922,7 @@ window.addEventListener('hashchange', () => {
   else if (id) select(id);
   connectLive();
   setInterval(() => refresh(), 10_000); // safety net if the live connection drops
-  setInterval(() => { renderClock(); if (state.status && state.tab !== 'inbox' && state.tab !== 'followups') { renderList(); if (!state.person) renderDetail(false); } }, 500); // countdowns
+  setInterval(() => { renderClock(); renderStop(); if (state.status && state.tab !== 'inbox' && state.tab !== 'followups') { renderList(); if (!state.person) renderDetail(false); } }, 500); // countdowns
 })();
 </script>
 </body>
