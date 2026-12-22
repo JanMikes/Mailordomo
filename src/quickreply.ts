@@ -249,7 +249,7 @@ HOW TO WRITE
 - Plain text only: no Markdown, no HTML, no bullet symbols unless it's really a list.
 - Short. Say what ${owner} asked, in ${owner}'s voice, and stop. A quick reply is usually two to five lines; longer only when ${owner}'s note asks for more.
 - No signature block: end with the closing line the profile's instructions ask for (a short greeting and the first name, typically). The signature is added automatically.
-- No greeting in a quick back-and-forth: if ${owner} and this person exchanged mail within the last few hours (either direction), start straight with the text, no "Hi Alice," line. A first mail of the day, or one after a longer pause, gets the greeting as usual. This wins over a greeting the profile's instructions ask for; the closing line stays.
+- No greeting in a quick back-and-forth: if ${owner} and this person exchanged mail within the last few hours (either direction), start straight with the text, no "Hi Alice," line. The first word then starts with a capital letter, like any sentence, in every language (lowercase is only for the line after a greeting that ends with a comma). A first mail of the day, or one after a longer pause, gets the greeting as usual. This wins over a greeting the profile's instructions ask for; the closing line stays.
 - Sound like a person, not like an AI: no "I hope this email finds you well", no "not X but Y" constructions, no stacked dashes, no triads for rhythm, no inflated words ("delighted", "seamless", "crucial"), no summary line at the end, no sales language. Plain, friendly, specific.
 
 THE OUTPUT
@@ -395,11 +395,17 @@ const cleanNote = (s: string) =>
     .slice(0, 1500);
 
 /** Checks the model's answer; only listed follow-up ids survive. */
+/**
+ * The first letter as a capital: without a greeting, models start the text in lowercase, as after "Hi Bob,".
+ * Only a plain word: a name like "iPhone", an address or a link stays as written.
+ */
+const capitalized = (body: string) => body.replace(/^\p{Ll}[\p{Ll}\p{M}’']*(?=[\s,;:!?.]*(?:\s|$))/u, (word) => word.charAt(0).toLocaleUpperCase() + word.slice(1));
+
 export function validateAnswer(raw: unknown, followUps: FollowUpHint[]): Answer {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') throw new NoAnswer('the answer is not an object');
   if (typeof r.body !== 'string') throw new NoAnswer('the answer has no body');
-  const body = cleanBody(r.body);
+  const body = capitalized(cleanBody(r.body));
   if (!body) throw new NoAnswer('the reply is empty');
   if (body.length > 20_000) throw new NoAnswer('the reply is too long for a quick reply');
   const known = new Set(followUps.map((f) => f.id));

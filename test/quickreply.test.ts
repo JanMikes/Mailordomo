@@ -149,6 +149,13 @@ describe('quick reply prompt', () => {
     assert.deepEqual(a.resolves, [7]);
     assert.deepEqual(a.settledByThem, [7]);
     assert.equal(a.suspicious, true);
+    // Without a greeting the text starts with a capital letter; what follows a greeting, a name or a link stays.
+    const bodyOf = (body: string) => validateAnswer({ body, note: '' }, []).body;
+    assert.equal(bodyOf('thanks, that works.\n\nAlice'), 'Thanks, that works.\n\nAlice');
+    assert.equal(bodyOf('čtvrtek mi sedí.'), 'Čtvrtek mi sedí.');
+    assert.equal(bodyOf('Hi Bob,\n\nthanks!'), 'Hi Bob,\n\nthanks!');
+    assert.equal(bodyOf('iPhone works too.'), 'iPhone works too.');
+    assert.equal(bodyOf('acme.example/docs has it.'), 'acme.example/docs has it.');
     assert.throws(() => validateAnswer({ body: '  ', note: '' }, []), /empty/);
     assert.throws(() => validateAnswer('nope', []), /not an object/);
   });

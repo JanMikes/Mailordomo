@@ -370,6 +370,8 @@
   #stopStrip button:hover { background: #A52C26; }
   #stopStrip kbd { border-color: #fff; opacity: .7; }
   #stopStrip:not([hidden]) ~ #toast { bottom: 88px; }
+  /* U stops the sending first; the toast's action is a click until then. */
+  #stopStrip:not([hidden]) ~ #toast kbd { display: none; }
   button.stop { background: var(--red); border-color: var(--red); color: #fff; }
   button.stop:hover { background: #A52C26; border-color: #A52C26; }
 
@@ -1261,6 +1263,8 @@ function render(force = false) {
     : state.tab === 'followups'
     ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>E</kbd> edit</span><span><kbd>C</kbd> copy for Claude</span>'
     : '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>X</kbd> select</span>');
+  // The pane shows something else: no mail can be approved from it (isShown).
+  if (state.person || state.tab === 'followups' || state.tab === 'inbox') state.shownKey = null;
   if (state.tab === 'followups') {
     $('bulk').hidden = true;
     state.lastListKey = null;
@@ -2534,9 +2538,9 @@ function neighbour(id) {
   return list[i + 1] ?? list[i - 1];
 }
 
-// The red "Stop sending" strip: every mail approved here that can still be stopped, not just the last one, whatever
-// other messages come up. A mail leaves it when it starts sending; with sending paused, when its undo window is over
-// (it can still be stopped from Queue).
+// The red "Stop sending" strip: every mail approved here that hasn't started sending, not just the last one, whatever
+// other messages come up. It goes away when the last undo window is over, so `U` means Undo again (a mail still
+// queued then is stopped from Queue).
 const approvedHere = new Map(); // id → end of its undo window (ms)
 function approvedNow(ids) {
   const until = Date.now() + state.status.config.undoSeconds * 1000;
@@ -2545,12 +2549,11 @@ function approvedNow(ids) {
 }
 
 function stoppable() {
-  for (const [id, until] of approvedHere) {
+  if (Math.max(0, ...approvedHere.values()) <= Date.now()) approvedHere.clear();
+  for (const id of approvedHere.keys()) {
+    // Not in the lists while another profile is shown: it stays for its undo window.
     const m = state.mails.find((x) => x.id === id);
-    const mb = m && mailboxById(m.mailbox);
-    const waits = m?.status === 'queued' && !state.status.queue.paused && !mb?.paused && mb?.canSend !== false;
-    // Not in the lists while another profile is shown: its undo window is all that's known.
-    if (m ? m.status !== 'queued' || (!waits && until <= Date.now()) : until <= Date.now()) approvedHere.delete(id);
+    if (m && m.status !== 'queued') approvedHere.delete(id);
   }
   return [...approvedHere.keys()];
 }

@@ -51,7 +51,9 @@ Do that only when the user says so.
 - Write in the recipient's language (or the profile's default language), in the tone the user asked for.
 - **No greeting in a quick back-and-forth.** When the user and this person have already exchanged mail
   within the last few hours (either direction: their mail came in, or the user wrote them, a few hours
-  ago or less), start straight with the text: no "Hi Alice," line. A greeting on every mail of a
+  ago or less), start straight with the text: no "Hi Alice," line. The first word then starts with a
+  **capital letter**, like any sentence, in every language (lowercase is only for the line after a
+  greeting that ends with a comma). A greeting on every mail of a
   near-realtime conversation reads unnatural. Check the dates in `mailordomo thread` / `person` (the
   draft notes show when the user last mailed them). This overrides a greeting the profile's
   `context.md` asks for; the closing line stays. A first mail of the day, or one after a longer pause,
