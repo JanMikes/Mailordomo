@@ -551,6 +551,29 @@ function store(key, value) {
   try { localStorage.setItem(key, value); } catch { /* not remembered */ }
 }
 
+// What the owner typed for Claude but hasn't used yet, by message (or `mail:<id>`, `fu:<id>`): survives a reload.
+// One storage item per note, so two open windows don't overwrite each other's; forgotten 60 days after the last edit.
+const NOTE_KEY = 'mailordomo.note:';
+const notes = new Map();
+try {
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith(NOTE_KEY))) {
+    let note;
+    try { note = JSON.parse(localStorage.getItem(key)); } catch { /* damaged: dropped */ }
+    if (typeof note?.text === 'string' && Date.now() - note.at < 60 * 86400_000) notes.set(key.slice(NOTE_KEY.length), note);
+    else localStorage.removeItem(key);
+  }
+} catch { /* no storage: notes last until the reload */ }
+const noteOf = (key) => notes.get(key)?.text ?? '';
+function setNote(key, text) {
+  if (!text.trim()) return dropNote(key);
+  notes.set(key, { text, at: Date.now() });
+  store(NOTE_KEY + key, JSON.stringify(notes.get(key)));
+}
+function dropNote(key) {
+  notes.delete(key);
+  try { localStorage.removeItem(NOTE_KEY + key); } catch { /* wasn't stored */ }
+}
+
 const state = {
   tab: 'draft', tag: '', mails: [], status: null, selectedId: null, checked: new Set(),
   editing: false, previewMode: 'html', lastPreviewKey: null, lastListKey: null, lastScrolledId: null, busy: false,
@@ -559,7 +582,7 @@ const state = {
   inbox: null, inboxFilter: 'needs', inboxSel: null, inboxOrder: [], leaving: new Set(),
   // A reply draft opened from its inbox message: { mailId, messageId }. Approving it goes on in the inbox.
   fromInbox: null,
-  threads: new Map(), notes: {},
+  threads: new Map(),
   // The person page (#p/<address>) over the detail pane, the hash to go back to, cached /api/person views,
   // conversations opened there, and their lazily loaded threads.
   person: null, personBack: '', findMessage: null, people: new Map(), openConvs: new Set(), convThreads: new Map(),
@@ -1786,7 +1809,7 @@ function messageBodyHtml(m, shown) {
 
 /** What gets pasted into Claude Code; the Mailordomo skill takes it from there, in the message's own profile. */
 function claudePrompt(item) {
-  const notes = (state.notes[item.messageId] ?? '').trim();
+  const notes = noteOf(item.messageId).trim();
   return [
     item.profile ? `Draft a reply in Mailordomo (profile ${item.profile}) to this email:` : 'Draft a reply in Mailordomo to this email:',
     `From: ${item.from ?? '?'}`,
@@ -1924,7 +1947,7 @@ function renderInboxDetail() {
         <div class="pane pane-c side-main"></div>
         </div>
       </div>`;
-    $('claudeNotes').value = state.notes[item.messageId] ?? '';
+    $('claudeNotes').value = noteOf(item.messageId);
   }
   const rows = [['From', item.author ? item.from : ''], ['To', item.to.join(', ')], ['Cc', item.cc.join(', ')]];
   const env = rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${linkAddresses(v)}</dd>`).join('')
@@ -2078,8 +2101,8 @@ function archivedToast(item, { archived: groups, dryRun }) {
 }
 
 $('detail').addEventListener('input', (e) => {
-  if (e.target.id === 'claudeNotes' && state.inboxSel) state.notes[state.inboxSel] = e.target.value;
-  if (e.target.id === 'qrInstruction' && current()) state.notes[`mail:${current().id}`] = e.target.value;
+  if (e.target.id === 'claudeNotes' && state.inboxSel) setNote(state.inboxSel, e.target.value);
+  if (e.target.id === 'qrInstruction' && current()) setNote(`mail:${current().id}`, e.target.value);
 });
 
 // ---------- quick reply ----------
@@ -2109,7 +2132,7 @@ function qrStatusHtml(run) {
 
 async function quickReply(item) {
   if (!qrOn() || !item) return;
-  const notes = (state.notes[item.messageId] ?? '').trim();
+  const notes = noteOf(item.messageId).trim();
   // Out of the note: the shortcuts work again while Claude writes.
   if (document.activeElement?.id === 'claudeNotes') document.activeElement.blur();
   await act(async () => {
@@ -2120,7 +2143,7 @@ async function quickReply(item) {
 
 async function reviseDraft(m) {
   if (!qrOn() || !m) return;
-  const instruction = (state.notes[`mail:${m.id}`] ?? '').trim();
+  const instruction = noteOf(`mail:${m.id}`).trim();
   if (!instruction) { $('qrInstruction')?.focus(); return toast('Say what to change first', { error: true }); }
   await act(async () => {
     const run = await api('POST', `/api/mails/${m.id}/quick-reply`, { instruction, preset: qrPreset() });
@@ -2131,17 +2154,18 @@ async function reviseDraft(m) {
 /** Runs started here that ended: open the new draft when the owner is still on its message, else say so. */
 function qrFinished() {
   for (const run of state.quickRuns) {
+    // Its note is used up, also when the page was reloaded meanwhile; one typed after the run started stays.
+    const key = run.kind === 'revise' ? `mail:${run.mailId}` : run.messageId;
+    if (run.state === 'done' && notes.has(key) && !(notes.get(key).at > Date.parse(run.startedAt))) dropNote(key);
     if (!state.qrMine.has(run.id) || run.state === 'running') continue;
     state.qrMine.delete(run.id);
     if (run.state === 'failed') { toast(`${run.kind === 'revise' ? `#${run.mailId} wasn’t changed` : 'Quick reply failed'}: ${run.error ?? 'unknown error'}`, { error: true }); continue; }
     if (run.state !== 'done' || !run.mailId) continue;
     if (run.kind === 'revise') {
-      delete state.notes[`mail:${run.mailId}`];
       if (current()?.id === run.mailId) { state.lastPreviewKey = null; render(true); }
       toast(`Claude changed #${run.mailId}`);
       continue;
     }
-    delete state.notes[run.messageId];
     const here = state.tab === 'inbox' && !state.person && state.inboxSel === run.messageId;
     if (here && state.mails.some((m) => m.id === run.mailId)) {
       openReply(run.mailId, run.messageId);
@@ -2162,7 +2186,7 @@ function renderQrSlot(m) {
     slot.dataset.mail = String(m.id);
     const terminal = m.quickReply ? '<button class="quiet" data-qr-terminal title="Copies a command that opens this Claude session in a terminal, with all its tools">Continue in terminal</button>' : '';
     setHtml(slot, `<div class="qr-revise"><div class="qr-row"><input type="text" id="qrInstruction" maxlength="4000" placeholder="Tell Claude what to change, e.g. shorter, no greeting, more formal" autocomplete="off">${qrPresetHtml()}<button data-qr-revise>Rewrite</button>${terminal}</div><div class="qr-status"></div></div>`);
-    slot.querySelector('#qrInstruction').value = state.notes[`mail:${m.id}`] ?? '';
+    slot.querySelector('#qrInstruction').value = noteOf(`mail:${m.id}`);
   }
   const run = state.quickRuns.find((r) => r.kind === 'revise' && r.mailId === m.id);
   setHtml(slot.querySelector('.qr-status'), run && run.state !== 'done' && run.state !== 'cancelled' ? qrStatusHtml(run) : '');
@@ -2453,7 +2477,7 @@ function renderFuDetail() {
           <div class="pane pane-c"><div class="side-main"></div><details class="history"><summary></summary><ol></ol></details></div>
         </div>
       </div>`;
-    $('fuNotes').value = state.notes[key] ?? '';
+    $('fuNotes').value = noteOf(key);
     api('GET', `/api/followups/${f.id}`).then((full) => {
       if (state.lastPreviewKey !== key) return;
       const h = el.querySelector('details.history');
@@ -2512,7 +2536,7 @@ async function saveFuEdit() {
 
 /** The prompt for Claude: deliver what was promised, or nudge for the answer, in the same thread. */
 function fuPrompt(f) {
-  const notes = (state.notes[`fu:${f.id}`] ?? '').trim();
+  const notes = noteOf(`fu:${f.id}`).trim();
   const due = relativeDue(f) ?? `${fuDate(f.dueAt)} ${fuTime(f.dueAt)}`;
   const lines = [
     f.kind === 'promise'
@@ -2626,7 +2650,7 @@ async function addFollowUp() {
 }
 
 $('detail').addEventListener('input', (e) => {
-  if (e.target.id === 'fuNotes' && state.fuSel) state.notes[`fu:${state.fuSel}`] = e.target.value;
+  if (e.target.id === 'fuNotes' && state.fuSel) setNote(`fu:${state.fuSel}`, e.target.value);
 });
 
 // ---------- actions ----------

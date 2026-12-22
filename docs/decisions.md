@@ -812,3 +812,10 @@ answer replace it. Not in localStorage: that would be a second copy of private m
 - **Number keys for the tabs,** not `G` then a letter: a slow second key of such a pair would be `D`, which archives.
 - **Search finds, it doesn't read.** Names and subjects from the index are instant and need no mail server. Searching
   the text would mean IMAP searches or a second store of private mail; folders and labels stay in the mail app.
+
+## 2026-12-22 — Notes for Claude survive a reload
+
+What's typed into "What should the reply say?", "Tell Claude…" and a follow-up's note is kept in localStorage: one
+item per note, so two windows don't overwrite each other, dropped once a quick reply used it or 60 days after the
+last edit. Unlike conversations (see above) these are the owner's own words, not a second copy of mail. A note
+edited while Claude is already writing stays, because that run didn't see the edit.
