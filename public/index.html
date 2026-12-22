@@ -305,6 +305,8 @@
   .fu-icon.promise { background: var(--coral-soft); color: #A8403D; }
   .fu-icon.expect { background: var(--sel); color: var(--navy); }
   .fu-icon.closed { background: var(--paper); color: var(--ink-3); }
+  .fu-kind { font-size: 11px; font-weight: 700; color: var(--navy); }
+  .fu-kind.promise { color: #A8403D; }
   .due-bad { color: var(--red); font-weight: 600; } .due-warn { color: var(--amber); font-weight: 600; } .due-ok { color: var(--mint); font-weight: 600; }
   .fu-block { margin: 12px 0 0; padding: 8px 14px 10px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
   .fu-block .label { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 4px; }
@@ -362,9 +364,9 @@
   .panel .envelope { border: 0; padding: 0; background: none; grid-template-columns: 76px minmax(0, 1fr); }
   .panel.ask textarea { min-height: 84px; }
   .panel .qr-row select { flex: 0 1 auto; min-width: 0; }
-  .promise { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .promise .grow { flex: 1 1 180px; }
-  .promise button { font-size: 12px; padding: 3px 9px; }
+  .fu-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .fu-panel .grow { flex: 1 1 180px; }
+  .fu-panel button { font-size: 12px; padding: 3px 9px; }
   .att-line { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px; }
   .att-line .att-chip { margin: 0; }
   .bar-l, .bar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -532,7 +534,7 @@ const state = {
   person: null, personBack: '', people: new Map(), openConvs: new Set(), convThreads: new Map(),
   // Per reply draft: "Also archive their other inbox messages" ticked (off by default). Sent along on approve.
   archiveSender: new Set(),
-  followUps: [], fuFilter: 'open', fuSel: null, fuEditing: false, fuAddFor: null,
+  followUps: [], fuChecked: new Set(), fuFilter: 'open', fuSel: null, fuEditing: false, fuAddFor: null,
   // Per reply draft: "Archive conversation" unticked (ticked by default). Sent along on approve.
   keepInInbox: new Set(),
   // '' = all mailboxes. Remembered per browser.
@@ -604,6 +606,7 @@ function setMailboxFilter(id) {
   state.lastListKey = null;
   state.lastScrolledId = null;
   state.checked.clear();
+  state.fuChecked.clear();
   if (!visible().some((m) => m.id === state.selectedId)) state.selectedId = visible()[0]?.id ?? null;
   if (!inboxVisible().some((i) => i.messageId === state.inboxSel)) state.inboxSel = inboxVisible()[0]?.messageId ?? null;
   if (!fuVisible().some((f) => f.id === state.fuSel)) state.fuSel = fuVisible()[0]?.id ?? null;
@@ -626,6 +629,7 @@ function setProfile(id, { reload = true } = {}) {
   state.convThreads.clear();
   state.openConvs.clear();
   state.checked.clear();
+  state.fuChecked.clear();
   Object.assign(state, { selectedId: null, inboxSel: null, fuSel: null, editing: false, fuEditing: false, person: null, move: null, tag: '', lastListKey: null, lastPreviewKey: null, lastScrolledId: null });
   if (state.mailbox && !scopedMailboxes().some((mb) => mb.id === state.mailbox)) setMailboxFilter('');
   history.replaceState(null, '', state.tab === 'inbox' ? '#inbox' : state.tab === 'followups' ? '#followups' : '#');
@@ -1398,14 +1402,14 @@ function render(force = false) {
   setHtml($('keys'), state.tab === 'inbox'
     ? `<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> mark as done</span>${qrOn() ? '<span><kbd>Q</kbd> quick reply</span>' : ''}<span><kbd>C</kbd> copy for Claude</span>`
     : state.tab === 'followups'
-    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>E</kbd> edit</span><span><kbd>C</kbd> copy for Claude</span>'
+    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>S</kbd> snooze</span><span><kbd>X</kbd> select</span>'
     : '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>X</kbd> select</span>');
   // The pane shows something else: no mail can be approved from it (isShown).
   if (state.person || state.tab === 'followups' || state.tab === 'inbox') state.shownKey = null;
   if (state.tab === 'followups') {
-    $('bulk').hidden = true;
     state.lastListKey = null;
     renderFuChips();
+    renderFuBulk();
     renderFuList();
     state.person ? renderPerson(force) : renderFuDetail();
     return;
@@ -1668,8 +1672,22 @@ function threadFor(item) {
   const entry = state.threads.get(item.messageId) ?? {};
   if (entry.loading || Date.now() - entry.at < THREAD_TTL_MS) return entry;
   state.threads.set(item.messageId, entry);
-  loadThread(entry, item.messageId, () => state.tab === 'inbox' && !state.person && renderInboxDetail());
+  // Drawn wherever it's shown now: the inbox or a follow-up.
+  loadThread(entry, item.messageId, () => {
+    if (state.person) return;
+    if (state.tab === 'inbox') renderInboxDetail();
+    if (state.tab === 'followups') renderFuDetail();
+  });
   return entry;
+}
+
+/** Newer messages may arrive while an older one is being read: keeps what the owner opened or closed. */
+function paintThread(el, html) {
+  const box = el.querySelector('.inbox-thread');
+  const before = box._html;
+  const toggled = new Map([...box.querySelectorAll('details.msg')].map((d) => [d.dataset.msg, d.open]));
+  setHtml(box, html);
+  if (box._html !== before) for (const d of box.querySelectorAll('details.msg')) if (toggled.has(d.dataset.msg)) d.open = toggled.get(d.dataset.msg);
 }
 
 /** What the line above a conversation says while (or if) looking for newer messages is still going on. */
@@ -1885,7 +1903,7 @@ function renderInboxDetail() {
   setHtml(el.querySelector('.head-main'), inboxTitleHtml(item));
   setHtml(el.querySelector('.side-main'), `${item.state === 'own' ? '' : personBlockHtml(personOfMsg(item), { ids: new Set([item.messageId]) })}${panel('Priority and details', `<dl class="envelope">${triageDetailHtml(item)}${workRowHtml(item.work)}${env}</dl>`)}`);
   // This conversation has a running follow-up: maybe this is the answer you were waiting for.
-  setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="panel promise">${fuIcon(f)}<span class="grow"><b>${esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}" title="Follow-up F${f.id}">Open</button><button data-fu-done="${f.id}">Mark done</button></div>`).join(''));
+  setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="panel fu-panel">${fuIcon(f)}<span class="grow"><b>${esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}" title="Follow-up F${f.id}">Open</button><button data-fu-done="${f.id}">Mark done</button></div>`).join(''));
   renderMoveForm();
   const status = el.querySelector('.qr-status');
   if (status) {
@@ -1893,12 +1911,7 @@ function renderInboxDetail() {
     // A finished one only while its draft is still the reply.
     setHtml(status, run && (run.state !== 'done' || repliesOf(item).some((r) => r.id === run.mailId)) ? qrStatusHtml(run) : '');
   }
-  // Newer messages may arrive while an older one is being read: keep what the owner opened or closed.
-  const box = el.querySelector('.inbox-thread');
-  const before = box._html;
-  const toggled = new Map([...box.querySelectorAll('details.msg')].map((d) => [d.dataset.msg, d.open]));
-  setHtml(box, threadHtml(item));
-  if (box._html !== before) for (const d of box.querySelectorAll('details.msg')) if (toggled.has(d.dataset.msg)) d.open = toggled.get(d.dataset.msg);
+  paintThread(el, threadHtml(item));
   setHtml(el.querySelector('.thread-state'), threadStateHtml(threadFor(item)));
 }
 
@@ -2143,11 +2156,19 @@ document.addEventListener('click', (e) => {
 // to a draft starts when the mail is sent; when it's due, a notification links here.
 const KIND_LABEL = { promise: 'You promised', expect: 'Waiting for' };
 const FU_FILTERS = [
-  { key: 'open', label: 'Open', states: ['due', 'replied', 'today', 'upcoming'] },
+  { key: 'open', label: 'Open', states: ['replied', 'due', 'today', 'upcoming'] },
+  { key: 'replied', label: 'Replied', states: ['replied'] },
+  { key: 'overdue', label: 'Overdue', states: ['due'] },
   { key: 'after-send', label: 'After sending', states: ['after-send'] },
   { key: 'closed', label: 'Closed', states: ['done', 'cancelled'] },
 ];
-const FU_ORDER = ['due', 'replied', 'today', 'upcoming', 'after-send', 'done', 'cancelled'];
+// Answers first: they're often a click to settle. Then what you owe, then the answers that didn't come.
+const FU_ORDER = ['replied', 'due promise', 'due expect', 'today', 'upcoming', 'after-send', 'done', 'cancelled'];
+const FU_GROUP = { replied: 'They replied', 'due promise': 'You promised, overdue', 'due expect': 'No answer yet, overdue', today: 'Today', upcoming: 'Coming up' };
+const fuRank = (f) => (f.state === 'due' ? `due ${f.kind}` : f.state);
+/** The snooze of the `S` key, of "Snooze" on several, and the button that says so. */
+const FU_SNOOZE = '3wd';
+const fuIsOpen = (f) => f.status === 'open' || f.status === 'draft';
 const UNIT = { h: ['hour', 'hours'], d: ['day', 'days'], w: ['week', 'weeks'], wd: ['working day', 'working days'], bd: ['working day', 'working days'] };
 
 const fuById = (id) => state.followUps.find((f) => f.id === id);
@@ -2158,7 +2179,7 @@ function fuVisible() {
   const filter = FU_FILTERS.find((x) => x.key === state.fuFilter) ?? FU_FILTERS[0];
   const list = state.followUps.filter((f) => filter.states.includes(f.state) && fuInFilter(f));
   if (filter.key === 'closed') return list.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
-  return list.sort((a, b) => FU_ORDER.indexOf(a.state) - FU_ORDER.indexOf(b.state) || a.dueAt.localeCompare(b.dueAt) || a.id - b.id);
+  return list.sort((a, b) => FU_ORDER.indexOf(fuRank(a)) - FU_ORDER.indexOf(fuRank(b)) || a.dueAt.localeCompare(b.dueAt) || a.id - b.id);
 }
 
 /** "5 working days after sending" for a draft with a relative due date, else undefined. */
@@ -2204,8 +2225,41 @@ function renderFuChips() {
   $('chips').hidden = false;
   setHtml($('chips'), FU_FILTERS.map((x) => {
     const n = state.followUps.filter((f) => x.states.includes(f.state) && fuInFilter(f)).length;
+    if (!n && ['replied', 'overdue'].includes(x.key) && state.fuFilter !== x.key) return '';
     return `<button class="chip${state.fuFilter === x.key ? ' on' : ''}" data-fufilter="${x.key}">${x.label} <span class="n">${n}</span></button>`;
   }).join(''));
+}
+
+/** Several at once: done or snoozed, both with Undo. Nothing here sends mail. */
+function renderFuBulk() {
+  const list = fuVisible().filter((f) => f.status === 'open');
+  for (const id of state.fuChecked) if (!list.some((f) => f.id === id)) state.fuChecked.delete(id);
+  $('bulk').hidden = !list.length;
+  if (!list.length) return;
+  const n = state.fuChecked.size;
+  setHtml($('bulk'), `<label><input type="checkbox" id="checkAll" ${n === list.length ? 'checked' : ''}> ${n ? `${n} selected` : 'Select all'}</label><span class="spacer"></span>
+    ${n ? '<button class="quiet" id="clearChecked">Clear</button>' : ''}
+    <button data-fubulk="snooze" ${n ? '' : 'disabled'}>Snooze +3 days</button><button class="primary" data-fubulk="done" ${n ? '' : 'disabled'}>Done</button>`);
+}
+
+/** Closes or snoozes follow-ups and offers one Undo for all of them. */
+async function fuMany(action, ids) {
+  const undoPath = action === 'done' ? 'reopen' : 'unsnooze';
+  let changed = [];
+  const each = async (list, path, body) => {
+    const results = await Promise.allSettled(list.map((id) => api('POST', `/api/followups/${id}/${path}`, body)));
+    const failed = results.find((r) => r.status === 'rejected');
+    return { ok: list.filter((_, i) => results[i].status === 'fulfilled'), error: failed?.reason.message };
+  };
+  const ok = await act(async () => {
+    const r = await each(ids, action, action === 'snooze' ? { due: FU_SNOOZE } : {});
+    changed = r.ok;
+    state.fuChecked.clear();
+    if (!changed.length) throw new Error(r.error);
+  });
+  if (!ok) return;
+  const what = `${changed.length} follow-up${changed.length === 1 ? '' : 's'}`;
+  toast(`${what} ${action === 'done' ? 'done' : 'snoozed'}${changed.length < ids.length ? ` (${ids.length - changed.length} failed)` : ''}`, { action: { label: 'Undo', run: () => act(async () => { const r = await each(changed, undoPath, {}); if (r.error) throw new Error(r.error); }, `${what} back as before`) } });
 }
 
 function fuItemHtml(f) {
@@ -2216,11 +2270,11 @@ function fuItemHtml(f) {
     f.mail && f.mail.status !== 'sent' && f.state === 'after-send' ? `<span class="tag">#${f.mail.id} ${esc(f.mail.status)}</span>` : '',
   ].join('');
   return `<div class="item${f.id === state.fuSel ? ' selected' : ''}" data-fid="${f.id}">
-    <div class="lead">${fuIcon(f)}</div>
+    <div class="lead">${f.status === 'open' ? `<input type="checkbox" data-fucheck="${f.id}" ${state.fuChecked.has(f.id) ? 'checked' : ''} aria-label="Select F${f.id}">` : fuIcon(f)}</div>
     <div style="min-width:0">
       <div class="row1"><span class="who">${esc(peopleOf(f))}</span>${profileTag(f.profile)}<span class="when ${cls}">${esc(label)}</span></div>
-      <div class="subj">${esc(f.what)}</div>
-      <div class="snippet">${f.reply ? `↩ ${esc(nameOf(f.reply.from ?? '?'))}: ${esc(f.reply.snippet ?? '')}` : `${esc(KIND_LABEL[f.kind])} · ${esc(mail)}`}</div>
+      <div class="subj"><span class="fu-kind ${f.kind}" title="${esc(KIND_LABEL[f.kind])}">${f.kind === 'promise' ? 'Promised' : 'Waiting'}</span> ${esc(f.what)}</div>
+      <div class="snippet">${f.reply ? `↩ ${esc(nameOf(f.reply.from ?? '?'))}: ${esc(f.reply.snippet ?? '')}` : esc(mail)}</div>
       <div class="tags">${tags}</div>
     </div></div>`;
 }
@@ -2229,6 +2283,8 @@ function renderFuList() {
   const list = fuVisible();
   if (!list.length) {
     const empty = {
+      replied: '<strong>No unread answers</strong>When someone answers a mail you follow up on, it shows up here.',
+      overdue: '<strong>Nothing overdue</strong>',
       open: '<strong>Nothing to follow up</strong>When a mail promises something or asks for an answer, Claude adds a follow-up and it shows up here once the mail is sent.',
       'after-send': '<strong>No follow-ups on unsent mail</strong>Follow-ups added to a draft wait here until the mail goes out.',
       closed: '<strong>Nothing closed yet</strong>',
@@ -2239,8 +2295,8 @@ function renderFuList() {
   let html = '';
   let group = '';
   for (const f of list) {
-    // Dividers in the open list: what needs you now, then what's coming.
-    const g = state.fuFilter !== 'open' ? '' : f.state === 'due' || f.state === 'replied' ? 'Needs you' : 'Coming up';
+    // Dividers in the open lists: what needs you now, then what's coming.
+    const g = ['open', 'overdue'].includes(state.fuFilter) ? FU_GROUP[fuRank(f)] ?? '' : '';
     if (g !== group) { html += `<div class="divider">${g}</div>`; group = g; }
     html += fuItemHtml(f);
   }
@@ -2257,14 +2313,14 @@ function fuActionsHtml(f) {
   const mailBtn = f.mail ? `<button data-fuact="open-mail">Open #${f.mail.id}</button>` : '';
   const mailLink = anchor && f.status === 'open' ? `<a href="message://${encodeURIComponent(anchor)}"><button>Open in Mail</button></a>` : '';
   // Snoozing counts working days from now, so Friday + 1 is Monday.
-  const snooze = `<span class="snooze" title="Due again in working days from now">Snooze <button class="quiet" data-fuact="snooze" data-due="1wd">+1 day</button><button class="quiet" data-fuact="snooze" data-due="3wd">+3 days</button><button class="quiet" data-fuact="snooze" data-due="5wd">+1 week</button></span>`;
+  const snooze = `<span class="snooze" title="Due again in working days from now">Snooze <button class="quiet" data-fuact="snooze" data-due="1wd">+1 day</button><button class="quiet" data-fuact="snooze" data-due="${FU_SNOOZE}">+3 days <kbd>S</kbd></button><button class="quiet" data-fuact="snooze" data-due="5wd">+1 week</button></span>`;
   if (f.status === 'draft') return `<button class="quiet danger" data-fuact="cancel">Remove</button><button data-fuact="edit">Edit <kbd>E</kbd></button>${mailBtn}`;
-  return `<button class="quiet danger" data-fuact="cancel">Cancel</button>${snooze}<button data-fuact="edit">Edit <kbd>E</kbd></button>${mailLink}<button data-fuact="copy">Copy for Claude <kbd>C</kbd></button><button class="primary" data-fuact="done">Done <kbd>D</kbd></button>`;
+  return `<button class="primary" data-fuact="done">Done <kbd>D</kbd></button>${snooze}<button class="quiet" data-fuact="edit">Edit <kbd>E</kbd></button>${mailLink}<button class="quiet danger" data-fuact="cancel">Cancel it</button>`;
 }
 
 function fuNoticeHtml(f) {
   if (f.reply) {
-    return `<div class="notice ok"><span class="grow"><b>${esc(nameOf(f.reply.from ?? '?'))} replied</b> ${fmt(f.reply.date)} · <span class="mono">${esc(f.reply.ref)}</span><br>${esc(f.reply.snippet ?? '')}<br><span style="opacity:.8">Does it settle this? Mark it done, or snooze it if you're still waiting.</span></span></div>`;
+    return `<div class="notice ok"><span class="grow"><b>${esc(nameOf(f.reply.from ?? '?'))} replied</b> ${fmt(f.reply.date)}. Does it settle this? Mark it done, or snooze it if you're still waiting.</span></div>`;
   }
   if (f.state === 'after-send') return `<div class="notice"><span class="grow">Starts when <b>#${f.mailId}</b> is sent${f.mail ? ` (now ${esc(f.mail.status)})` : ''}. Discarding the mail removes it.</span></div>`;
   if (f.state === 'due') return `<div class="notice warn"><span class="grow">${f.kind === 'promise' ? 'Due: deliver it, or tell them when it will come.' : 'Due: no answer yet. Nudge them (Copy for Claude drafts a reply in the thread), or snooze.'}</span></div>`;
@@ -2277,6 +2333,15 @@ function fuNavHtml(f) {
   const i = list.findIndex((x) => x.id === f.id);
   if (i < 0 || list.length < 2) return '';
   return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
+}
+
+/** The message a follow-up's conversation is looked up by: their answer, else the mail it's about. */
+const fuThreadRef = (f) => f.reply?.messageId ?? f.thread.anchor;
+
+function fuThreadHtml(f) {
+  const ref = fuThreadRef(f);
+  if (ref) return threadHtml({ messageId: ref });
+  return `<div class="thread-loading">${f.status === 'draft' ? 'The conversation starts when the mail is sent.' : 'No message to look the conversation up by.'}</div>`;
 }
 
 function renderFuDetail() {
@@ -2293,10 +2358,17 @@ function renderFuDetail() {
   const key = `fu:${f.id}`;
   if (state.lastPreviewKey !== key || !el.querySelector('.fu-detail')) {
     state.lastPreviewKey = key;
-    layout('');
-    el.innerHTML = `<div class="actionbar"></div><div class="scroll fu-detail"><div class="sheet-head"><div class="head-main"></div><div class="head-notice"></div></div>
-      <div class="sheet"><div class="ask"><label for="fuNotes">What should the follow-up say? <span>optional, goes into the prompt for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea></div>
-      <details class="history"><summary></summary><ol></ol></details></div></div>`;
+    layout('inbox');
+    el.innerHTML = `<div class="actionbar"></div><div class="title head-main"></div>
+      <div class="scroll panes fu-detail">
+        <div class="pane pane-a"><div class="sheet-bar"><span>Conversation, newest first</span><span class="spacer"></span><span class="thread-state"></span></div><div class="inbox-thread"></div></div>
+        <div class="rail">
+          <div class="pane pane-b"><div class="head-notice"></div>
+            <div class="panel ask"><label for="fuNotes">What should the follow-up say? <span>optional, for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea>
+              <div class="qr-row"><button class="primary" data-fuact="copy">Copy for Claude <kbd>C</kbd></button></div></div></div>
+          <div class="pane pane-c"><div class="side-main"></div><details class="history"><summary></summary><ol></ol></details></div>
+        </div>
+      </div>`;
     $('fuNotes').value = state.notes[key] ?? '';
     api('GET', `/api/followups/${f.id}`).then((full) => {
       if (state.lastPreviewKey !== key) return;
@@ -2313,9 +2385,13 @@ function renderFuDetail() {
     ['Resolved by', f.resolvingMail ? `<a href="#${f.resolvingMail.id}" data-open-mail="${f.resolvingMail.id}">#${f.resolvingMail.id}</a> ${esc(f.resolvingMail.subject)} · ${esc(f.resolvingMail.status)} · done once it's sent` : ''],
   ].filter(([, v]) => v);
   const note = f.note ? `<div class="context"><div class="label">Note</div><div class="text">${esc(f.note)}</div></div>` : '';
-  setHtml(el.querySelector('.actionbar'), `${fuNavHtml(f)}<span class="mono" style="color:var(--ink-3)">F${f.id}</span><span class="spacer"></span>${fuActionsHtml(f)}`);
-  setHtml(el.querySelector('.head-main'), `<h2>${esc(f.what)}</h2>${note}<dl class="envelope">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
+  setHtml(el.querySelector('.actionbar'), `${fuNavHtml(f)}<span class="mono" style="color:var(--ink-3)">F${f.id}</span>${fuActionsHtml(f)}`);
+  setHtml(el.querySelector('.head-main'), `<h2>${esc(f.what)}</h2><div class="meta"><span>${f.kind === 'promise' ? 'promised to' : 'waiting for'} <b>${f.thread.people.length ? linkAddresses(f.thread.people) : esc(peopleOf(f))}</b></span><span class="${dueShort(f)[0]}">${esc(dueShort(f)[1])}</span></div>`);
   setHtml(el.querySelector('.head-notice'), fuNoticeHtml(f));
+  const person = f.thread.people.length === 1 ? personBlockHtml(bareAddr(f.thread.people[0]), { ids: new Set([fuThreadRef(f)]) }) : '';
+  setHtml(el.querySelector('.side-main'), `${note}${person}${panel('Details', `<dl class="envelope">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`)}`);
+  paintThread(el, fuThreadHtml(f));
+  setHtml(el.querySelector('.thread-state'), fuThreadRef(f) ? threadStateHtml(threadFor({ messageId: fuThreadRef(f) })) : '');
 }
 
 function renderFuEdit(f) {
@@ -2417,9 +2493,9 @@ async function fuAction(action, f, el) {
   if (action === 'cancel') ok = await act(() => api('POST', `/api/followups/${f.id}/cancel`), [`F${f.id} ${f.status === 'draft' ? 'removed' : 'cancelled'}`, undo()]);
   if (action === 'reopen') return act(() => api('POST', `/api/followups/${f.id}/reopen`), `F${f.id} reopened`);
   if (action === 'snooze') {
-    const updated = await api('POST', `/api/followups/${f.id}/snooze`, { due: el.dataset.due }).catch((err) => toast(err.message, { error: true }));
-    if (updated) { toast(`F${f.id} snoozed to ${fuDate(updated.dueAt)}`); await refresh(true); }
-    return;
+    let updated;
+    ok = await act(async () => { updated = await api('POST', `/api/followups/${f.id}/snooze`, { due: el?.dataset.due ?? FU_SNOOZE }); });
+    if (ok) toast(`Snoozed to ${fuDate(updated.dueAt)}: ${f.what}`, { action: { label: 'Undo', run: () => act(() => api('POST', `/api/followups/${f.id}/unsnooze`), 'Back as before').then((back) => back && state.tab === 'followups' && selectFu(f.id)) } });
   }
   if (ok && next && state.tab === 'followups') selectFu(next.id);
 }
@@ -2802,6 +2878,7 @@ $('chips').addEventListener('click', (e) => {
   if (fuFilter) {
     state.fuFilter = fuFilter;
     state.fuEditing = false;
+    state.fuChecked.clear();
     if (!fuVisible().some((f) => f.id === state.fuSel)) state.fuSel = fuVisible()[0]?.id ?? null;
     return render(true);
   }
@@ -2822,12 +2899,18 @@ $('chips').addEventListener('click', (e) => {
 
 $('bulk').addEventListener('change', (e) => {
   if (e.target.id !== 'checkAll') return;
+  if (state.tab === 'followups') {
+    for (const f of fuVisible()) if (f.status === 'open') e.target.checked ? state.fuChecked.add(f.id) : state.fuChecked.delete(f.id);
+    return render();
+  }
   for (const m of visible()) e.target.checked ? state.checked.add(m.id) : state.checked.delete(m.id);
   render();
 });
 
 $('bulk').addEventListener('click', (e) => {
-  if (e.target.closest('#clearChecked')) { state.checked.clear(); render(); return; }
+  if (e.target.closest('#clearChecked')) { (state.tab === 'followups' ? state.fuChecked : state.checked).clear(); render(); return; }
+  const fuBulk = e.target.closest('[data-fubulk]')?.dataset.fubulk;
+  if (fuBulk) return void fuMany(fuBulk, [...state.fuChecked]);
   if (!e.target.closest('#approveChecked')) return;
   const ids = [...state.checked];
   if (ids.length > 1 && !confirm(`Approve ${ids.length} emails? They will be sent one by one.`)) return;
@@ -2839,6 +2922,12 @@ $('bulk').addEventListener('click', (e) => {
 $('list').addEventListener('click', (e) => {
   const iact = e.target.closest('[data-iact]');
   if (iact) return inboxAction(iact.dataset.iact, iact);
+  const fuCheck = e.target.closest('[data-fucheck]');
+  if (fuCheck) {
+    const id = Number(fuCheck.dataset.fucheck);
+    fuCheck.checked ? state.fuChecked.add(id) : state.fuChecked.delete(id);
+    return render();
+  }
   const fid = e.target.closest('[data-fid]')?.dataset.fid;
   if (fid) return selectFu(Number(fid));
   const mid = e.target.closest('[data-mid]')?.dataset.mid;
@@ -3018,8 +3107,10 @@ document.addEventListener('keydown', (e) => {
     const f = fuCurrent();
     if (key === 'j' || key === 'ArrowDown') { e.preventDefault(); move(1); }
     else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (key === 'd' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('done', f); }
-    else if (key === 'e' && f && (f.status === 'open' || f.status === 'draft')) { e.preventDefault(); fuAction('edit', f); }
+    else if (key === 'd' && f && fuIsOpen(f)) { e.preventDefault(); fuAction('done', f); }
+    else if (key === 'e' && f && fuIsOpen(f)) { e.preventDefault(); fuAction('edit', f); }
+    else if (key === 's' && f?.status === 'open') { e.preventDefault(); fuAction('snooze', f); }
+    else if (key === 'x' && f?.status === 'open') { e.preventDefault(); state.fuChecked.has(f.id) ? state.fuChecked.delete(f.id) : state.fuChecked.add(f.id); render(); }
     else if (key === 'c' && f) { e.preventDefault(); fuAction('copy', f); }
     return;
   }
