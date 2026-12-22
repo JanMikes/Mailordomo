@@ -390,6 +390,28 @@ export class FollowUps {
     return changed;
   }
 
+  /** Follow-ups as they were before their last snooze, for Undo; not kept over a restart. */
+  private beforeSnooze = new Map<number, { before: FollowUp; updatedAt: string }>();
+
+  snooze(f: FollowUp, due: string) {
+    const before = structuredClone(f);
+    this.update(f, { due }, { rescheduled: true });
+    this.beforeSnooze.set(f.id, { before, updatedAt: f.updatedAt });
+  }
+
+  /**
+   * Undoes the last snooze: the due date as it was (also one in the past), and the reply that the snooze set
+   * aside. Refused when the follow-up changed since, e.g. another reply came.
+   */
+  unsnooze(f: FollowUp) {
+    const saved = this.beforeSnooze.get(f.id);
+    if (!saved || saved.updatedAt !== f.updatedAt) throw new ValidationError(`F${f.id} changed since it was snoozed, so there is nothing to undo`);
+    const { due, dueAt, reply, replySince, setAside, remindedAt } = saved.before;
+    Object.assign(f, { due, dueAt, reply, replySince, setAside, remindedAt });
+    this.beforeSnooze.delete(f.id);
+    this.record(f, 'unsnoozed', `due ${f.due}`);
+  }
+
   close(f: FollowUp, status: 'done' | 'cancelled', resolution?: string) {
     if (f.status === 'done' || f.status === 'cancelled') throw new ValidationError(`F${f.id} is already ${f.status}`);
     f.status = status;

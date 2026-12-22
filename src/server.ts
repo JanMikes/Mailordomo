@@ -24,6 +24,7 @@ import { Triage } from './triage.ts';
 import { PRIORITIES, type Priority } from './classify.ts';
 import { answeredBy, bareAddresses, describe as describeOverlap, goneOut, overlapsOf, type Existing, type Overlap } from './duplicates.ts';
 import { fillScoped, Scope, scopeOverview, type ScopedMessage } from './scope.ts';
+import { Search } from './search.ts';
 import { Backup, DEFAULT_BACKUP_DIR, ICLOUD_DRIVE } from './backup.ts';
 import { notify } from './notify.ts';
 import { sessionRef, Work, WORK_STATUSES, type SessionRef, type WorkMessage, type WorkRecord, type WorkStatus } from './work.ts';
@@ -48,6 +49,7 @@ const inbox = new InboxWatcher(store);
 const followUps = new FollowUps(store);
 const people = new People({ store, inbox, followUps });
 const work = new Work();
+const search = new Search({ profileOf: (l) => scope.ofEntry(l.mailbox, l.entry) });
 /** Stored mails' profiles by Message-ID (sent ones): their copies in Sent keep the mail's profile. */
 let storedProfiles: Map<string, string> | undefined;
 const storedProfile = (messageId: string) =>
@@ -1291,6 +1293,15 @@ app.get('/api/person', async (c) => {
   return c.json({ ...(await people.view(await personParam(c, profile), { messages: text || flag('messages'), text, fresh: flag('fresh'), profile: profile?.id })), profile: profile?.id });
 });
 
+/** People and conversations whose names, addresses or subject contain every word of `q`, from the local index (search.ts). */
+app.get('/api/search', (c) => {
+  const profile = scopeOf(c);
+  const q = (c.req.query('q') ?? '').trim();
+  if (q.length < 2) throw new ValidationError('Pass ?q= with at least 2 characters');
+  if (q.length > 200) throw new ValidationError('The search text can have at most 200 characters');
+  return c.json(search.find(q, profile?.id));
+});
+
 /** The owner's note about a person, shown to Claude with every draft to them: `{address, note}` (empty removes it). */
 app.post('/api/person/note', async (c) => {
   const { address, note } = await readJson<{ address?: string; note?: string }>(c);
@@ -1435,7 +1446,14 @@ app.post('/api/followups/:id/snooze', async (c) => {
   if (f.status !== 'open') throw new HttpError(409, `F${f.id} is ${f.status}; only an open follow-up can be snoozed`);
   const { due } = await readJson<{ due?: string }>(c);
   if (!due) throw new ValidationError('Pass {"due": "<when>"}, e.g. 3wd, mon or 2026-10-20');
-  followUps.update(f, { due }, { rescheduled: true });
+  followUps.snooze(f, due);
+  return c.json(followUpView(f));
+});
+
+/** Undo of the last snooze: the old due date, and the reply it set aside. */
+app.post('/api/followups/:id/unsnooze', (c) => {
+  const f = findFollowUp(c);
+  followUps.unsnooze(f);
   return c.json(followUpView(f));
 });
 

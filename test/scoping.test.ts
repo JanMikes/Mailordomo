@@ -45,6 +45,9 @@ function seedFollowUp() {
     mailbox: 'shared', createdAt: now, updatedAt: now, startedAt: now, replySince: now, events: [],
   };
   fs.writeFileSync(path.join(dir, '000001.json'), JSON.stringify(f));
+  // F2: long overdue, and Carol has answered.
+  const answered = { ...f, id: 2, what: 'the signed offer', due: '2026-01-05', dueAt: '2026-01-05T08:00:00.000Z', reply: { ref: 'shared:INBOX:1', messageId: '<q@side.example>', from: 'Carol <carol@side.example>', date: now, snippet: 'Signed.' } };
+  fs.writeFileSync(path.join(dir, '000002.json'), JSON.stringify(answered));
 }
 
 /** Mails stored before the start: a sent personal reply and a side draft answering the same message, a
@@ -103,7 +106,7 @@ const created = async (body: unknown) => {
 
 describe('?profile on read endpoints', () => {
   it('an unknown profile is a 400 everywhere (before any mailbox is touched)', async () => {
-    const gets = ['/api/mails', '/api/inbox', '/api/inbox/overview', '/api/thread?ref=inbox:1', '/api/threads', '/api/person?address=carol@side.example', '/api/followups', '/api/followups/1', '/api/message?ref=inbox:1', '/api/status'];
+    const gets = ['/api/search?q=carol', '/api/mails', '/api/inbox', '/api/inbox/overview', '/api/thread?ref=inbox:1', '/api/threads', '/api/person?address=carol@side.example', '/api/followups', '/api/followups/1', '/api/message?ref=inbox:1', '/api/status'];
     for (const p of gets) {
       const r = p === '/api/threads' ? await api('POST', p, { needsReply: true, profile: 'nope' }) : await api('GET', `${p}${p.includes('?') ? '&' : '?'}profile=nope`);
       assert.equal(r.status, 400, `${p}: ${JSON.stringify(r.data)}`);
@@ -201,6 +204,57 @@ describe('/api/followups', () => {
     assert.equal(patch.status, 400);
     assert.match(patch.data.error, /can't resolve F1/);
     assert.equal((await api('PATCH', '/api/followups/1', { resolvedBy: sideMail })).status, 200);
+  });
+});
+
+describe('snoozing a follow-up', () => {
+  it('undo brings back an overdue date and the reply the snooze set aside', async () => {
+    const pick = (f: Record<string, unknown>) => [f.state, f.due, f.dueAt, f.reply, f.setAside, f.replySince];
+    const before = (await api('GET', '/api/followups/2')).data;
+    assert.equal(before.state, 'replied');
+    const snoozed = await api('POST', '/api/followups/2/snooze', { due: '3wd' });
+    assert.equal(snoozed.status, 200, JSON.stringify(snoozed.data));
+    assert.equal(snoozed.data.state, 'upcoming');
+    assert.equal(snoozed.data.reply, undefined);
+    const back = await api('POST', '/api/followups/2/unsnooze', {});
+    assert.equal(back.status, 200, JSON.stringify(back.data));
+    assert.deepEqual(pick(back.data), pick(before));
+  });
+
+  it('is refused twice, and after another change', async () => {
+    assert.equal((await api('POST', '/api/followups/2/unsnooze', {})).status, 400);
+    await api('POST', '/api/followups/2/snooze', { due: '3wd' });
+    await api('PATCH', '/api/followups/2', { note: 'called them' });
+    const r = await api('POST', '/api/followups/2/unsnooze', {});
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /changed since/);
+  });
+});
+
+describe('/api/search', () => {
+  const find = async (q: string, profile = '') => (await api('GET', `/api/search?q=${encodeURIComponent(q)}${profile ? `&profile=${profile}` : ''}`)).data;
+
+  it('finds a conversation once, by subject or person, without regard to case and accents', async () => {
+    const bySubject = await find('QUÉSTION');
+    assert.equal(bySubject.conversations.length, 1, JSON.stringify(bySubject));
+    assert.deepEqual([bySubject.conversations[0].anchor, bySubject.conversations[0].person, bySubject.conversations[0].count], ['<r@mail.example>', 'carol@side.example', 2]);
+    assert.deepEqual(bySubject.people, [], 'nobody is called that');
+    const byPerson = await find('carol question');
+    assert.equal(byPerson.conversations.length, 1);
+    assert.deepEqual((await find('carol')).people.map((p: { address: string }) => p.address), ['carol@side.example']);
+  });
+
+  it("never returns another profile's mail", async () => {
+    assert.equal((await find('question', 'side')).conversations.length, 1);
+    assert.deepEqual(await find('question', 'personal'), { ...(await find('nothing like this')), conversations: [], people: [] });
+    assert.deepEqual((await find('carol', 'personal')).people, []);
+    assert.equal((await find('sunday', 'side')).conversations.length, 0);
+    assert.equal((await find('sunday', 'personal')).conversations.length, 1);
+  });
+
+  it('needs two characters and a known profile', async () => {
+    assert.equal((await api('GET', '/api/search?q=a')).status, 400);
+    assert.equal((await api('GET', '/api/search?q=carol&profile=nope')).status, 400);
   });
 });
 
