@@ -103,7 +103,7 @@
   .banner .reason { flex: 1; min-width: 0; word-break: break-word; }
 
   /* ---------- layout ---------- */
-  main { flex: 1; display: grid; grid-template-columns: minmax(330px, 410px) 1fr; min-height: 0; }
+  main { flex: 1; display: grid; grid-template-columns: clamp(min(410px, 40vw), 24vw, 540px) minmax(0, 1fr); min-height: 0; }
   aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
 
   /* Wraps rather than cutting a tab off (long counts, a narrow window). */
@@ -330,6 +330,81 @@
   .move-block .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .move-block .bar button { font-size: 12px; padding: 4px 10px; }
   .move-block .notice { margin-top: 8px; }
+
+  /* ---------- columns ---------- */
+  /* An inbox message, a draft and a follow-up use the window's width: their parts side by side, each scrolling by
+     itself. The DOM order is the reading order; the grid only places it. Other pages (person, editor) keep one column.
+     Inbox: conversation | reply | who and what. Draft: their message | the draft | who and what. */
+  .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 13px 24px 11px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .title h2 { margin: 0; font-size: 20px; line-height: 1.3; letter-spacing: -.01em; word-break: break-word; }
+  .title .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; font-size: 13px; color: var(--ink-2); min-width: 0; }
+  .title .meta b { color: var(--ink); }
+  .title .meta .addr { color: var(--ink-2); }
+  .panes { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px 30px; }
+  .pane { min-width: 0; max-width: 760px; width: 100%; margin: 0 auto; }
+  .rail { display: contents; }
+  .panes .sheet-bar { min-height: 27px; flex-wrap: wrap; }
+  .panes .notice, .panes .fu-block { margin: 0 0 12px; }
+  /* The card may grow, the text doesn't: about 85 characters a line. */
+  .panes .msg-body { font-size: 15px; line-height: 1.6; max-width: calc(36em + 28px); }
+  .panes details.msg summary { flex-wrap: wrap; row-gap: 2px; }
+  .panes .fu-row { align-items: baseline; }
+  .panes .fu-row .what { white-space: normal; word-break: break-word; }
+  .panes .paper { max-width: 860px; }
+  .panes .context { margin: 0 0 12px; }
+  .panes .person-block > .label { flex-wrap: wrap; gap: 0 8px; }
+  .panes .person-block > .label button { order: 1; white-space: nowrap; }
+  .panes .person-block > .label .facts { order: 2; flex-basis: 100%; }
+  .rail > .pane-a { margin-bottom: 16px; }
+  .panes .prio-set { margin-left: -8px; gap: 0; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px 12px; font-size: 13px; margin-bottom: 12px; }
+  .panel > .label { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+  .panel .envelope { border: 0; padding: 0; background: none; grid-template-columns: 76px minmax(0, 1fr); }
+  .panel.ask textarea { min-height: 84px; }
+  .panel .qr-row select { flex: 0 1 auto; min-width: 0; }
+  .promise { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .promise .grow { flex: 1 1 180px; }
+  .promise button { font-size: 12px; padding: 3px 9px; }
+  .att-line { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px; }
+  .att-line .att-chip { margin: 0; }
+  .bar-l, .bar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bar-r { margin-left: auto; }
+  .noreply .pane-a { display: none; }
+  /* No room for it in the header. */
+  @media (max-width: 1000px) { #checkBtn { display: none; } }
+  /* One column: the reply box, or Claude's note on a draft, comes before what can be long. */
+  @media (max-width: 1179px) {
+    .d-inbox .pane-b, .d-draft .pane-c1 { order: -1; }
+  }
+  .pane-c1:empty, .pane-c1:not(:has(.context)) { display: none; }
+  @media (min-width: 1180px) {
+    .panes { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.6fr) minmax(320px, 1fr); gap: 0 22px; padding: 0 22px; overflow: hidden; }
+    .pane { max-width: none; margin: 0; }
+    .rail { display: block; }
+    .panes > * { overflow: hidden auto; min-height: 0; padding: 18px 2px 30px; scrollbar-width: thin; }
+  }
+  @media (min-width: 2000px) {
+    .rail { display: contents; }
+    .rail > * { overflow: hidden auto; min-height: 0; padding: 18px 2px 30px; scrollbar-width: thin; }
+    .d-inbox .panes { grid-template-columns: minmax(0, 760px) minmax(440px, 1fr) minmax(320px, .62fr); }
+    .d-inbox .panel.ask textarea { min-height: 200px; }
+    .d-draft .panes, .d-draft .actionbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(320px, .6fr); }
+    .d-draft .panes { grid-template-rows: fit-content(45%) minmax(0, 1fr); }
+    .d-draft .pane-a { grid-area: 1 / 1 / 3 / 2; }
+    .d-draft .pane-b { grid-area: 1 / 2 / 3 / 3; }
+    .d-draft .pane-c1 { grid-area: 1 / 3; padding-bottom: 0; }
+    .d-draft .pane-c { grid-area: 2 / 3; padding-top: 6px; }
+    .d-draft .pane-c1:not(:has(.context)) + .pane-a + .pane-c { grid-area: 1 / 3 / 3 / 4; padding-top: 18px; }
+    /* Approve stands over the draft it sends. */
+    .d-draft .actionbar { display: grid; gap: 8px 22px; padding: 10px 24px; }
+    .d-draft .bar-r { margin: 0; justify-content: flex-end; }
+    /* A new mail answers nothing: the draft takes the first column. */
+    .d-draft.noreply .panes, .d-draft.noreply .actionbar { grid-template-columns: minmax(0, 860px) minmax(320px, 520px); }
+    .d-draft.noreply .pane-b { grid-column: 1 / 2; }
+    .d-draft.noreply .pane-c1, .d-draft.noreply .pane-c, .d-draft.noreply .pane-c1:not(:has(.context)) + .pane-a + .pane-c { grid-column: 2 / 3; }
+    .d-draft.noreply .actionbar { grid-template-columns: auto minmax(0, 1fr); max-width: 908px; box-sizing: border-box; border-bottom: 0; }
+    .d-draft.noreply { background: linear-gradient(var(--surface), var(--surface)) no-repeat 0 0 / 100% 58px; }
+  }
 
   /* ---------- people ---------- */
   a.person-link { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--ink-3); }
@@ -944,15 +1019,26 @@ function mailAttachmentsHtml(m) {
   }).join('');
 }
 
+/** Addresses ("a, b" or a list), each opening its person page. */
+const linkAddresses = (v) => (Array.isArray(v) ? v : v.split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/)).map(personLink).join(', ');
+
+/** The attached files, right above the preview: they're part of what gets approved. */
+function attachmentLineHtml(m) {
+  if (!m.attachments?.length) return '';
+  return `<div class="att-line">${mailAttachmentsHtml(m)}${m.attachments.length > 1 ? `<span class="att-chip" style="border:0;background:none">${fmtSize(attTotal(m.attachments))} total</span>` : ''}</div>`;
+}
+
+/** The strip above a mail: subject, and everyone it goes to (Cc and Bcc too: they're part of what gets approved). */
+function mailTitleHtml(m) {
+  const copies = [['cc', m.cc], ['bcc', m.bcc]].filter(([, v]) => v?.length).map(([k, v]) => `<span>${k} ${linkAddresses(v)}</span>`).join('');
+  return `<h2>${esc(m.subject)}</h2><div class="meta"><span>to <b>${linkAddresses(m.to)}</b></span>${copies}<span>from ${addrHtml(m.from ?? state.status.config.from)}</span>${multiProfile() && m.profile ? `<span class="tag prof" style="${profileStyle(m.profile)}">${esc(profileLabel(m.profile))}</span>` : ''}</div>`;
+}
+
 function envelopeHtml(m) {
-  const rows = [['From', m.from ?? state.status.config.from], ['To', m.to.join(', ')], ['Cc', m.cc.join(', ')], ['Bcc', m.bcc.join(', ')], ['Reply-To', m.replyTo]];
-  const total = attTotal(m.attachments);
-  return rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${v.split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(personLink).join(', ')}</dd>`).join('')
-    + (m.attachments?.length ? `<dt>Attached</dt><dd class="atts">${mailAttachmentsHtml(m)}${m.attachments.length > 1 ? `<span class="att-chip" style="border:0;background:none">${fmtSize(total)} total</span>` : ''}</dd>` : '')
+  return (m.replyTo ? `<dt>Reply-To</dt><dd>${linkAddresses(m.replyTo)}</dd>` : '')
     + (m.reply ? `<dt>In reply to</dt><dd class="re">${replyHtml(m.reply)}</dd>` : '')
     + (m.covers?.length ? `<dt>Also answers</dt><dd class="re">${m.covers.map((c) => `<b>${esc(nameOf(c.from ?? '?'))}</b>: ${esc(c.subject || '(no subject)')}, ${fmt(c.date)}`).join('<br>')}</dd>` : '')
     + (m.tag ? `<dt>Tag</dt><dd><span class="tag">${esc(m.tag)}</span></dd>` : '')
-    + (multiProfile() && m.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(m.profile)}">${esc(profileLabel(m.profile))}</span></dd>` : '')
     + workRowHtml(m.work, m.status !== 'sent' && m.status !== 'discarded');
 }
 
@@ -1091,28 +1177,67 @@ function navHtml(m) {
 /** What the preview shows: the mail, its version and how it's shown. */
 const previewKey = (m) => JSON.stringify([m.id, m.updatedAt, state.previewMode, m.signature ?? '', state.signatures.length]);
 
+/** Which page the detail pane shows, for the columns: 'inbox', 'draft' (any mail), or '' for a page of its own. */
+const layout = (name, extra = '') => { $('detail').className = `detail${name ? ` d-${name}` : ''}${extra ? ` ${extra}` : ''}`; };
+
+/** A titled box in the right column. */
+const panel = (label, html) => (html ? `<div class="panel"><div class="label">${label}</div>${html}</div>` : '');
+
+/**
+ * What a reply answers, beside it: the message (its text was stored with the draft), the others it covers and the
+ * rest of the conversation, both read when opened. Text only: the original's HTML never enters this page.
+ */
+function originalHtml(m) {
+  if (!m.reply) return '';
+  const r = m.reply;
+  return `<div class="sheet-bar"><span>The message it answers</span></div>
+    ${messagesHtml([{ messageId: r.messageId, ref: r.ref ?? '', from: r.from, date: r.date, text: r.text }], { highlight: r.messageId })}
+    ${(m.covers ?? []).map((c) => `<details class="msg" data-cover="${esc(c.messageId)}"><summary><b>${esc(nameOf(c.from ?? '?'))}</b><span>${esc(c.subject || '(no subject)')}</span><span class="spacer"></span><span class="t-ok">also answered</span> · ${fmt(c.date)}</summary><div class="cover-body"></div></details>`).join('')}
+    <details class="history" data-whole="${esc(r.messageId)}"><summary>The whole conversation</summary><div class="whole-body" style="margin-top:10px"></div></details>`;
+}
+
+/** Fills a lazily loaded box of originalHtml when it's opened ("toggle" doesn't bubble). */
+$('detail').addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.open || !d.matches?.('[data-cover], [data-whole]')) return;
+  const ref = d.dataset.cover ?? d.dataset.whole;
+  const entry = state.convThreads.get(ref) ?? {};
+  const paint = () => {
+    if (!d.isConnected) return;
+    const box = d.querySelector('.cover-body, .whole-body');
+    if (!entry.messages) return setHtml(box, entry.error ? `<div class="notice warn"><span class="grow">Couldn’t load it: ${esc(entry.error)}</span></div>` : '<div class="thread-loading">Loading from your mailbox…</div>');
+    if (d.dataset.whole) return setHtml(box, messagesHtml([...entry.messages].reverse().filter((x) => x.messageId !== ref)) || '<div class="thread-loading">There’s nothing else in it.</div>');
+    const one = entry.messages.find((x) => x.messageId === ref);
+    setHtml(box, one ? `<div class="msg-body">${messageBodyHtml(one, new Set())}</div>` : '<div class="thread-loading">Not found in your mailbox.</div>');
+  };
+  if (!entry.messages && !entry.loading) {
+    state.convThreads.set(ref, entry);
+    loadThread(entry, ref, paint);
+  } else if (entry.loading) setTimeout(paint, 1500);
+  paint();
+}, true);
+
 async function renderDetail(force) {
   const m = current();
   const el = $('detail');
   if (!m) {
     state.lastPreviewKey = null;
+    layout('');
     const drafts = scoped().counts.draft;
     el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${drafts ? 'Pick a draft to review' : 'All caught up'}</strong>${drafts ? `${drafts} draft${drafts === 1 ? '' : 's'} waiting for approval.` : 'New drafts from Claude Code appear here automatically.'}</div>`;
     return;
   }
   if (state.editing) return;
-  const bar = `${navHtml(m)}<span class="mono" style="color:var(--ink-3)">#${m.id}</span><span class="spacer"></span>${actionsFor(m)}`;
+  const bar = `<div class="bar-l">${navHtml(m)}<span class="mono" style="color:var(--ink-3)">#${m.id}</span></div><div class="bar-r">${actionsFor(m)}</div>`;
   const answered = new Set(m.reply ? [m.reply.messageId, ...(m.covers ?? []).map((c) => c.messageId)] : []);
-  const head = `<h2>${esc(m.subject)}</h2>${contextHtml(m)}<dl class="envelope">${envelopeHtml(m)}</dl>${mailFollowUpsHtml(m)}${m.to.length <= 3 ? personBlockHtml(personOfMsg({ to: m.to, cc: [] }), { ids: answered, mail: m }) : ''}`;
-  const notice = noticeFor(m);
+  const person = m.to.length <= 3 ? personBlockHtml(personOfMsg({ to: m.to, cc: [] }), { ids: answered, mail: m }) : '';
+  const parts = { '.actionbar': bar, '.head-main': mailTitleHtml(m), '.head-notice': noticeFor(m), '.ctx-slot': contextHtml(m), '.fu-main': mailFollowUpsHtml(m), '.side-main': `${person}${panel('Details', `<dl class="envelope">${envelopeHtml(m)}</dl>`)}` };
   const key = previewKey(m);
   // Still loading: leave the pane as it is, its header and preview belong together.
   if (key === state.loadingKey && !force) return;
-  if (key === state.lastPreviewKey && key === state.shownKey && !force && el.querySelector('.sheet-head')) {
+  if (key === state.lastPreviewKey && key === state.shownKey && !force && el.querySelector('.head-main')) {
     // Refresh bar + header (countdowns) without reloading the preview iframe.
-    setHtml(el.querySelector('.actionbar'), bar);
-    setHtml(el.querySelector('.head-main'), head);
-    setHtml(el.querySelector('.head-notice'), notice);
+    for (const [slot, html] of Object.entries(parts)) setHtml(el.querySelector(slot), html);
     renderQrSlot(m);
     return;
   }
@@ -1126,22 +1251,29 @@ async function renderDetail(force) {
   // The user may have moved on (another mail, tab or person, or the editor) while this was loading.
   if (current()?.id !== m.id || previewKey(current()) !== key || state.editing || state.person || state.tab === 'inbox' || state.tab === 'followups') return;
   state.shownKey = key;
+  layout('draft', m.reply ? '' : 'noreply');
+  // The slots with something typed into them (rewrite, new follow-up) stay outside what live updates redraw.
   el.innerHTML = `
     <div class="actionbar"></div>
-    <div class="scroll">
-      <div class="sheet-head"><div class="head-main"></div><div class="qr-slot"></div><div class="fu-add-slot"></div><div class="head-notice"></div></div>
-      <div class="sheet">
-        <div class="sheet-bar"><span>Exactly what the recipient gets, signature included</span><span class="spacer"></span>${signaturePickerHtml(m)}
+    <div class="title head-main"></div>
+    <div class="scroll panes">
+      <div class="pane pane-b">
+        <div class="head-notice"></div>
+        <div class="sheet-bar"><span>Exactly what the recipient gets</span><span class="spacer"></span>${signaturePickerHtml(m)}
           <span class="seg"><button data-mode="html" class="${state.previewMode === 'html' ? 'on' : ''}">Email</button><button data-mode="text" class="${state.previewMode === 'text' ? 'on' : ''}">Plain text</button></span></div>
-        <div class="paper">${state.previewMode === 'html'
+        ${attachmentLineHtml(m)}<div class="paper">${state.previewMode === 'html'
           ? `<iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src="/api/mails/${m.id}/preview?v=${encodeURIComponent(m.updatedAt)}" title="Email preview"></iframe>`
           : `<pre>${esc(plain)}</pre>`}</div>
+        <div class="qr-slot"></div>
         <details class="history"><summary>History · ${full.events?.length ?? 0} event${full.events?.length === 1 ? "" : "s"}</summary><ol>${(full.events ?? []).map((e) => `<li><span class="mono">${fmt(e.at)}</span> · <b>${esc(e.type)}</b>${e.detail ? ` · ${esc(e.detail)}` : ''}</li>`).join('')}</ol></details>
       </div>
+      <div class="rail">
+        <div class="pane pane-c1 ctx-slot"></div>
+        <div class="pane pane-a">${originalHtml({ ...m, reply: full.reply })}</div>
+        <div class="pane pane-c"><div class="fu-main"></div><div class="fu-add-slot"></div><div class="side-main"></div></div>
+      </div>
     </div>`;
-  setHtml(el.querySelector('.actionbar'), bar);
-  setHtml(el.querySelector('.head-main'), head);
-  setHtml(el.querySelector('.head-notice'), notice);
+  for (const [slot, html] of Object.entries(parts)) setHtml(el.querySelector(slot), html);
   renderQrSlot(m);
   renderFuAddForm();
   fitPreview();
@@ -1151,7 +1283,7 @@ async function renderDetail(force) {
 function fitPreview() {
   const frame = $('detail').querySelector('iframe');
   if (!frame) return;
-  frame.addEventListener('load', () => {
+  const fit = () => {
     try {
       // The email HTML has no doctype (quirks mode), so body/html always report the frame height;
       // measure where the actual content ends instead.
@@ -1160,7 +1292,11 @@ function fitPreview() {
       const bottom = Math.max(0, ...[...body.children].map((el) => el.getBoundingClientRect().bottom));
       if (bottom) frame.style.height = `${Math.max(240, Math.ceil(bottom) + 20)}px`;
     } catch { /* unreadable: keep default height */ }
-  }, { once: true });
+  };
+  // Again when the column gets another width: the text wraps differently.
+  let width = 0;
+  const watch = new ResizeObserver(() => { if (frame.clientWidth !== width) { width = frame.clientWidth; fit(); } });
+  frame.addEventListener('load', () => { fit(); watch.observe(frame); }, { once: true });
 }
 
 function renderEdit() {
@@ -1168,6 +1304,7 @@ function renderEdit() {
   if (!m || !['draft', 'failed'].includes(m.status)) return;
   state.editing = true;
   state.lastPreviewKey = null;
+  layout('');
   $('detail').innerHTML = `
     <div class="actionbar"><strong>Editing #${m.id}</strong><span class="spacer"></span>
       <button class="quiet" id="cancelEdit">Cancel <kbd>Esc</kbd></button><button class="primary" type="submit" form="editForm">Save changes <kbd>⌘↵</kbd></button></div>
@@ -1544,7 +1681,9 @@ function threadHtml(item) {
   if (!t.messages) return `<div class="notice warn"><span class="grow">Couldn’t load the conversation: ${esc(t.error)}</span></div>`;
   const stale = t.error ? `<div class="notice warn" style="margin:0 0 10px"><span class="grow">Couldn’t look for newer messages: ${esc(t.error)}</span></div>` : '';
   // Newest first: the message to answer is on top, the history below it.
-  return stale + messagesHtml([...t.messages].reverse(), { highlight: item.messageId });
+  const [newest, ...earlier] = [...t.messages].reverse();
+  return stale + messagesHtml([newest], { highlight: item.messageId })
+    + (earlier.length ? `<div class="sheet-bar" style="margin-top:16px"><span>Earlier in this conversation</span></div>${messagesHtml(earlier, { highlight: item.messageId, open: 1 })}` : '');
 }
 
 /** Messages as collapsible cards (the newest `open` ones open, and the highlighted one). */
@@ -1557,7 +1696,7 @@ function messagesHtml(messages, { highlight, open: openCount = 2 } = {}) {
     const body = messageBodyHtml(m, shown);
     const att = (m.attachments ?? []).map((a, i) => [a, i]).filter(([a, i]) => !a.inline && !shown.has(i)).map(([a, i]) => attachmentLink(m, a, i)).join(' ');
     return `<details class="msg${mine ? ' mine' : ''}${highlight && m.messageId === highlight ? ' this' : ''}" data-msg="${esc(m.messageId ?? m.ref)}" ${open ? 'open' : ''}>
-      <summary><b>${mine ? 'You' : esc(m.author ? `${nameOf(m.author)} (form)` : nameOf(m.from ?? '?'))}</b>${mine && multiMailbox() ? `<span class="addr">${esc(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from)}</span>` : ''}<span class="spacer"></span><span class="mono">${esc(m.ref)}</span> · ${fmt(m.date)}${ours}</summary>
+      <summary><b>${mine ? 'You' : esc(m.author ? `${nameOf(m.author)} (form)` : nameOf(m.from ?? '?'))}</b>${mine && multiMailbox() ? `<span class="addr">${esc(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from)}</span>` : ''}<span class="spacer"></span>${m.ref ? `<span class="mono">${esc(m.ref)}</span> · ` : ''}${fmt(m.date)}${ours}</summary>
       <div class="msg-body">${body}${att ? `<div class="att">${att}</div>` : ''}</div>
     </details>`;
   }).join('');
@@ -1626,13 +1765,13 @@ function samePersonPrompt(item) {
 }
 
 function inboxActionsHtml(item) {
-  const drafts = repliesOf(item).map((r) => `<button data-iact="open-draft" data-id="${r.id}">Open #${r.id}</button>`).join('');
+  const drafts = repliesOf(item).map((r, i) => `<button class="${i ? '' : 'primary'}" data-iact="open-draft" data-id="${r.id}">Open ${r.status === 'draft' ? 'draft ' : ''}#${r.id}</button>`).join('');
   const done = item.state === 'done'
     ? '<button class="quiet" data-iact="undone">Back to needs reply</button>'
     : item.state === 'needs-reply' ? '<button class="quiet" data-iact="done">No reply needed</button>' : '';
   const archive = `<button data-iact="archive" title="Move to the archive folder${item.earlier.length ? `, with the ${item.earlier.length} older message${item.earlier.length === 1 ? '' : 's'} of this conversation` : ''}">Mark as done <kbd>D</kbd></button>`;
   const move = moveTargets(item).length ? `<button class="quiet" data-iact="move" title="Put this message (or all mail from its sender) into another profile">Move to profile…</button>` : '';
-  return `${move}${done}${archive}<a href="message://${encodeURIComponent(item.messageId)}"><button>Open in Mail</button></a>${drafts}<button class="primary" data-iact="copy">Copy for Claude <kbd>C</kbd></button>`;
+  return `${drafts}${archive}${done}<a href="message://${encodeURIComponent(item.messageId)}"><button class="quiet">Open in Mail</button></a>${move}`;
 }
 
 // ---------- move to profile ----------
@@ -1693,11 +1832,19 @@ function inboxNavHtml(item) {
   return `<div class="nav"><button class="quiet icon" data-nav="-1" ${i === 0 ? 'disabled' : ''} aria-label="Previous">‹</button><span>${i + 1} of ${list.length}</span><button class="quiet icon" data-nav="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Next">›</button></div>`;
 }
 
+/** The strip above an inbox message: subject, who wrote and when, and why it's urgent. */
+function inboxTitleHtml(item) {
+  const t = item.triage?.status === 'done' ? item.triage : undefined;
+  const why = t ? [triageBadgeHtml(t), t.deadline ? `<span class="${deadlineClass(t.deadline)}">${esc(deadlineText(t.deadline))}</span>` : '', t.why ? `<span>${esc(t.why)}</span>` : '', t.suspicious ? '<span class="t-bad">⚠ the mail seems to instruct an AI; never followed</span>' : ''].join('') : '';
+  return `<h2>${esc(item.subject || '(no subject)')}</h2><div class="meta"><b>${personLink(item.author ?? item.from ?? '?')}</b><span>${fmt(item.date)}</span>${multiProfile() && item.profile ? `<span class="tag prof" style="${profileStyle(item.profile)}">${esc(profileLabel(item.profile))}</span>` : ''}${why}</div>`;
+}
+
 function renderInboxDetail() {
   const el = $('detail');
   const item = inboxCurrent();
   if (!item) {
     state.lastPreviewKey = null;
+    layout('');
     const n = state.inbox?.counts?.['needs-reply'] ?? 0;
     el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${n ? 'Pick a message' : 'Nothing waiting for a reply'}</strong>${n ? `${n} conversation${n === 1 ? '' : 's'} waiting for your reply.` : 'New mail shows up here within a couple of minutes.'}</div>`;
     return;
@@ -1705,33 +1852,40 @@ function renderInboxDetail() {
   const key = `inbox:${item.messageId}`;
   if (state.lastPreviewKey !== key || !el.querySelector('.inbox-thread')) {
     state.lastPreviewKey = key;
+    layout('inbox');
+    const copy = `<button class="${qrOn() ? '' : 'primary'}" data-iact="copy" title="For anything bigger: a prompt for Claude Code, with your note in it">Copy for Claude <kbd>C</kbd></button>`;
     el.innerHTML = `
       <div class="actionbar"></div>
-      <div class="scroll">
-        <div class="sheet-head"><div class="head-main"></div><div class="move-slot"></div><div class="head-notice"></div></div>
-        <div class="sheet">
-          <div class="ask">
-            <label for="claudeNotes">What should the reply say? <span>optional, goes into the prompt for Claude</span></label>
-            <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
-            ${qrOn() ? `<div class="qr-row">${qrPresetHtml()}<button class="primary" data-iact="quick" title="Claude reads the conversation, their history and the profile's repos (read-only) and writes the reply from your note; you review the draft before it's sent">Quick reply <kbd>Q</kbd></button><span class="hint">⌘↩ in the note · for anything bigger, Copy for Claude</span></div><div class="qr-status"></div>` : ''}
-          </div>
-          <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span><span class="spacer"></span><span class="thread-state"></span></div>
+      <div class="title head-main"></div>
+      <div class="scroll panes">
+        <div class="pane pane-a">
+          <div class="sheet-bar"><span title="Inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}, without quoted history">Conversation, newest first</span><span class="spacer"></span><span class="thread-state"></span></div>
           <div class="inbox-thread"></div>
+        </div>
+        <div class="rail">
+        <div class="pane pane-b">
+          <div class="panel ask">
+            <label for="claudeNotes">What should the reply say? <span>optional, for Claude</span></label>
+            <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
+            ${qrOn() ? `<div class="qr-row"><button class="primary" data-iact="quick" title="Claude reads the conversation, their history and the profile's repos (read-only) and writes the reply from your note; you review the draft before it's sent">Quick reply <kbd>Q</kbd></button>${qrPresetHtml()}<span class="spacer"></span>${copy}</div><div class="qr-status"></div>` : `<div class="qr-row">${copy}</div>`}
+          </div>
+          <div class="move-slot"></div>
+          <div class="head-notice"></div>
+        </div>
+        <div class="pane pane-c side-main"></div>
         </div>
       </div>`;
     $('claudeNotes').value = state.notes[item.messageId] ?? '';
   }
-  const rows = [['From', item.from], ['Written by', item.author], ['To', item.to.join(', ')], ['Cc', item.cc.join(', ')]];
-  const env = rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${v.split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(personLink).join(', ')}</dd>`).join('')
+  const rows = [['From', item.author ? item.from : ''], ['To', item.to.join(', ')], ['Cc', item.cc.join(', ')]];
+  const env = rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${linkAddresses(v)}</dd>`).join('')
     + `<dt>Date</dt><dd>${fmt(item.date)} · <span class="mono">${esc(item.ref)}</span></dd>`
-    + (item.state !== 'needs-reply' ? `<dt>State</dt><dd>${esc(STATE_LABEL[item.state])}${item.reason ? ` · ${esc(item.reason)}` : ''}</dd>` : '')
-    + (multiProfile() && item.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(item.profile)}">${esc(profileLabel(item.profile))}</span></dd>` : '')
-    + workRowHtml(item.work)
-    + triageDetailHtml(item);
-  setHtml(el.querySelector('.actionbar'), `${inboxNavHtml(item)}<span class="spacer"></span>${inboxActionsHtml(item)}`);
-  setHtml(el.querySelector('.head-main'), `<h2>${esc(item.subject || '(no subject)')}</h2><dl class="envelope">${env}</dl>${item.state === 'own' ? '' : personBlockHtml(personOfMsg(item), { ids: new Set([item.messageId]) })}`);
+    + (item.state !== 'needs-reply' ? `<dt>State</dt><dd>${esc(STATE_LABEL[item.state])}${item.reason ? ` · ${esc(item.reason)}` : ''}</dd>` : '');
+  setHtml(el.querySelector('.actionbar'), `${inboxNavHtml(item)}${inboxActionsHtml(item)}`);
+  setHtml(el.querySelector('.head-main'), inboxTitleHtml(item));
+  setHtml(el.querySelector('.side-main'), `${item.state === 'own' ? '' : personBlockHtml(personOfMsg(item), { ids: new Set([item.messageId]) })}${panel('Priority and details', `<dl class="envelope">${triageDetailHtml(item)}${workRowHtml(item.work)}${env}</dl>`)}`);
   // This conversation has a running follow-up: maybe this is the answer you were waiting for.
-  setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="notice"><span class="grow"><b>F${f.id}</b> · ${esc(KIND_LABEL[f.kind])}: ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}">Open F${f.id}</button><button data-fu-done="${f.id}">Mark F${f.id} done</button></div>`).join(''));
+  setHtml(el.querySelector('.head-notice'), (item.followUps ?? []).map((f) => `<div class="panel promise">${fuIcon(f)}<span class="grow"><b>${esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><button class="quiet" data-fu-open="${f.id}" title="Follow-up F${f.id}">Open</button><button data-fu-done="${f.id}">Mark done</button></div>`).join(''));
   renderMoveForm();
   const status = el.querySelector('.qr-status');
   if (status) {
@@ -1953,7 +2107,7 @@ async function setWork(status) {
   const target = state.tab === 'inbox' ? { ref: inboxCurrent()?.messageId } : { mailId: current()?.id };
   const ok = await act(() => api('POST', '/api/work', { ...target, status: status || null }), status ? `Marked “${WORK_LABEL[status]}”` : 'Status cleared');
   // Not saved: show the stored one again.
-  if (!ok) { $('detail').querySelector('.head-main')._html = undefined; render(true); }
+  if (!ok) { const side = $('detail').querySelector('.side-main'); if (side) side._html = undefined; render(true); }
 }
 
 /** Every work record on screen, by id (they come with inbox items and mails). */
@@ -2130,6 +2284,7 @@ function renderFuDetail() {
   const f = fuCurrent();
   if (!f) {
     state.lastPreviewKey = null;
+    layout('');
     const n = scoped().followUps?.attention ?? 0;
     el.innerHTML = `<div class="placeholder"><img src="/favicon.svg" alt=""><strong>${n ? 'Pick a follow-up' : 'Nothing needs you'}</strong>${n ? `${n} follow-up${n === 1 ? '' : 's'} due or answered.` : 'You get a notification when a follow-up is due.'}</div>`;
     return;
@@ -2138,6 +2293,7 @@ function renderFuDetail() {
   const key = `fu:${f.id}`;
   if (state.lastPreviewKey !== key || !el.querySelector('.fu-detail')) {
     state.lastPreviewKey = key;
+    layout('');
     el.innerHTML = `<div class="actionbar"></div><div class="scroll fu-detail"><div class="sheet-head"><div class="head-main"></div><div class="head-notice"></div></div>
       <div class="sheet"><div class="ask"><label for="fuNotes">What should the follow-up say? <span>optional, goes into the prompt for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea></div>
       <details class="history"><summary></summary><ol></ol></details></div></div>`;
@@ -2165,6 +2321,7 @@ function renderFuDetail() {
 function renderFuEdit(f) {
   state.fuEditing = true;
   state.lastPreviewKey = null;
+  layout('');
   $('detail').innerHTML = `
     <div class="actionbar"><strong>Editing F${f.id}</strong><span class="spacer"></span>
       <button class="quiet" id="cancelFuEdit">Cancel <kbd>Esc</kbd></button><button class="primary" type="submit" form="fuEditForm">Save <kbd>⌘↵</kbd></button></div>
@@ -2388,7 +2545,7 @@ function personBlockHtml(address, { ids = new Set(), mail } = {}) {
   // Nothing to say about someone new (this conversation is all there is), and nothing while it loads.
   if (!note && !otherRows && !mailRows && (p?.stats.conversations ?? 0) <= 1) return '';
   const name = p?.names?.[0] ?? address;
-  return `<div class="fu-block person-block"><div class="label"><b>${esc(name)}</b>${facts.length ? ` · ${facts.join(' · ')}` : ''}<button class="quiet" data-person="${esc(address)}">History →</button></div>${note}`
+  return `<div class="fu-block person-block"><div class="label"><b>${esc(name)}</b>${facts.length ? `<span class="facts">${facts.join(' · ')}</span>` : ''}<button class="quiet" data-person="${esc(address)}">History →</button></div>${note}`
     + (otherRows ? `<div class="sub">Their other conversations in the inbox</div>${otherRows}` : '')
     + (mailRows ? `<div class="sub">Our mails to them, last 14 days</div>${mailRows}` : '')
     + '</div>';
@@ -2433,6 +2590,7 @@ function convBodyHtml(c) {
 
 function renderPerson(force = false) {
   const el = $('detail');
+  layout('');
   const address = state.person;
   const entry = personFor(address, { text: true });
   const p = entry.data;
