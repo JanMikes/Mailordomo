@@ -72,7 +72,7 @@ src/events.ts     change emitter → SSE `/api/events` (UI live updates)
 src/notify.ts     macOS notifications (the notifier app, else osascript)
 src/server.ts     Hono HTTP API + serves the UI
 public/index.html the whole UI (vanilla JS, no build), plus favicons
-bin/mailordomo.ts CLI used by Claude Code (talks to the HTTP API only; `secret set` reads only config.json,
+bin/mailordomo.ts CLI used by Claude Code (talks to the HTTP API only, and reads the session's start directory from its transcript; `secret set` reads only config.json,
                   `auth google` loads the home itself; both are for the owner, never for Claude)
 skill/mailordomo/SKILL.md   generic skill template ({{TRIGGERS}}), rendered by install into ~/.claude/skills/mailordomo/
 examples/home/    a complete sample home for a made-up person (config.json, signature, profile contexts, skill/local.md)

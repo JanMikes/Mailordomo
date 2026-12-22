@@ -89,7 +89,7 @@ inbox.onScan = (messages) => {
   followUps.checkInbox(messages);
   // Only when every inbox was read: one that failed may show an old picture or none.
   if (!inbox.overview().errors.some((e) => !findMailbox(e.mailbox)?.problem)) {
-    work.checkInbox(messages, (id) => ['draft', 'queued', 'sending', 'failed'].includes(store.get(id)?.status ?? ''));
+    work.checkInbox(messages, openMail);
   }
   // In the background: the inbox shows at once, each message gets its priority when it's ready.
   triage.schedule();
@@ -171,6 +171,9 @@ function followUpProfile(f: FollowUp): string {
   const mailbox = f.mailbox ?? primaryMailbox().id;
   return f.thread.anchor ? messageProfile({ messageId: f.thread.anchor, mailbox, subject: f.thread.subject }) : defaultProfileId(mailbox);
 }
+
+/** A mail that still waits to go out. */
+const openMail = (id: number) => ['draft', 'queued', 'sending', 'failed'].includes(store.get(id)?.status ?? '');
 
 /** A work record's profile: its mail's, else its message's (as it's routed now). */
 function workProfile(r: WorkRecord): string | undefined {
@@ -888,6 +891,7 @@ app.post('/api/mails/:id/discard', (c) => {
   mail.status = 'discarded';
   store.record(mail, 'discarded');
   followUps.onMailDiscarded(mail);
+  work.onMailDiscarded(mail, openMail);
   return c.json(mail);
 });
 

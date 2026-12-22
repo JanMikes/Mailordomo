@@ -1,5 +1,5 @@
-// Pure helpers of the CLI (bin/mailordomo.ts): which profile a command runs in, and the argv of
-// `secret set`. No side effects at import and no src/config.ts (that loads the home and asks the
+// Helpers of the CLI (bin/mailordomo.ts): which profile a command runs in, the argv of `secret set`, and
+// the Claude Code session it runs in (claudeSession, the only one that reads files: the transcript's start). No side effects at import and no src/config.ts (that loads the home and asks the
 // Keychain), so tests can import them.
 import fs from 'node:fs';
 import os from 'node:os';

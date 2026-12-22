@@ -475,7 +475,8 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   only after a poll that read every mailbox, and not while a mail for it waits). Records are kept 90 days
   after their last change.
 - UI: a badge and a terminal icon in the lists; the icon opens the sessions with directory, id and "Copy
-  resume command". The owner sets or clears the status in the detail. The Inbox chip "In progress" lists both
+  resume command". The owner sets or clears the status in the detail. A discarded
+  draft clears "waiting" when no other mail for it is open. The Inbox chip "In progress" lists both
   active statuses.
 
 ## Header index and message cache (`src/mailindex.ts`, `src/msgcache.ts`)

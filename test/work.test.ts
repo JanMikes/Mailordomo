@@ -94,6 +94,22 @@ describe('work records', () => {
     assert.deepEqual(['<gone@x.example>', '<drafted@x.example>', '<archive@x.example>', '<here@x.example>'].map(status), ['done', 'in-progress', 'in-progress', 'waiting']);
   });
 
+  it('discarding the draft it waited on clears "waiting", unless another mail is open; "in progress" stays', () => {
+    const work = fresh();
+    const [a, b] = [mail(1, answers('<q@x.example>')), mail(2, answers('<q@x.example>'))];
+    const session = { id: A, cwd: '/r' };
+    for (const m of [a, b]) work.link(m, 'acme', session);
+    work.set({ mail: a }, 'acme', 'waiting', { session });
+    const status = () => work.forMessage(msg('<q@x.example>'), 'acme')?.status;
+    work.onMailDiscarded(a, (id) => id === 2);
+    assert.equal(status(), 'waiting');
+    work.onMailDiscarded(b, () => false);
+    assert.equal(status(), undefined);
+    work.set({ mail: b }, 'acme', 'in-progress', { session });
+    work.onMailDiscarded(b, () => false);
+    assert.equal(status(), 'in-progress');
+  });
+
   it('only a real session id and an absolute, printable directory are stored (they end up in a shell command)', () => {
     assert.ok(sessionRef(A, "/Users/alice/it's here"));
     for (const [id, cwd] of [['x; rm -rf ~', '/a'], [`${A}\n`, '/a'], [A, 'a'], [A, '/a\nb'], [A, undefined], [undefined, '/a']]) assert.equal(sessionRef(id, cwd), undefined);

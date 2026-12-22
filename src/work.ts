@@ -79,6 +79,8 @@ export function sessionRef(id: string | undefined, cwd: string | undefined): Ses
 
 export class Work {
   private records: WorkRecord[] = [];
+  /** Records by Message-ID and by mail id, newest first: every listed mail and message is looked up. Rebuilt after a save. */
+  private index: { messages: Map<string, WorkRecord[]>; mails: Map<number, WorkRecord> } | undefined;
   private readonly file: string;
   private readonly auditFile: string;
   /** A record's profile (set by the server: its mail's, else its message's). */
@@ -102,8 +104,19 @@ export class Work {
     return [...this.records].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  private lookup() {
+    if (this.index) return this.index;
+    const index = { messages: new Map<string, WorkRecord[]>(), mails: new Map<number, WorkRecord>() };
+    for (const r of this.all()) {
+      for (const id of r.messageIds) index.messages.set(id, [...(index.messages.get(id) ?? []), r]);
+      for (const id of r.mailIds) if (!index.mails.has(id)) index.mails.set(id, r);
+    }
+    return (this.index = index);
+  }
+
   private save(r: WorkRecord, event: string, detail?: string) {
     r.updatedAt = now();
+    this.index = undefined;
     const oldest = Date.now() - KEEP_MS;
     this.records = this.records.filter((x) => Date.parse(x.updatedAt) >= oldest);
     fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ records: this.records }, null, 2), { mode: 0o600 });
@@ -123,14 +136,18 @@ export class Work {
    * ids the record holds, so answers to one mass mailing don't share a record). The newest one wins.
    */
   private byMessage(m: { messageId?: string; inReplyTo?: string; references?: string[] }, profile: string | undefined): WorkRecord | undefined {
-    const mine = this.all().filter((r) => !profile || this.profileOf(r) === profile);
-    const links = [m.inReplyTo, ...(m.references ?? [])];
-    return mine.find((r) => !!m.messageId && r.messageIds.includes(m.messageId)) ?? mine.find((r) => links.some((id) => !!id && r.messageIds.includes(id)));
+    const { messages } = this.lookup();
+    const newest = (ids: (string | undefined)[]) =>
+      ids
+        .flatMap((id) => (id && messages.get(id)) || [])
+        .filter((r) => !profile || this.profileOf(r) === profile)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    return newest([m.messageId]) ?? newest([m.inReplyTo, ...(m.references ?? [])]);
   }
 
   private byMail(mail: Mail, profile: string | undefined): WorkRecord | undefined {
     return (
-      this.all().find((r) => r.mailIds.includes(mail.id)) ??
+      this.lookup().mails.get(mail.id) ??
       (mail.reply ? this.byMessage({ messageId: mail.reply.messageId, references: [...(mail.covers ?? []).map((c) => c.messageId), ...mail.reply.references] }, profile) : undefined)
     );
   }
@@ -225,6 +242,14 @@ export class Work {
       if (ACTIVE.includes(r.status)) this.setStatus(r, 'done', undefined, `#${mail.id} sent`);
       this.save(r, 'work', `${r.status ?? 'no status'} · #${mail.id} sent`);
     }
+  }
+
+  /** The draft it waited on was discarded, and no other mail for it is open: nothing waits for the owner any more. */
+  onMailDiscarded(mail: Mail, openMail: (id: number) => boolean) {
+    const r = this.lookup().mails.get(mail.id);
+    if (r?.status !== 'waiting' || r.mailIds.some(openMail)) return;
+    this.setStatus(r, undefined);
+    this.save(r, 'work', `cleared · #${mail.id} discarded`);
   }
 
   /** The owner settled the message another way ("No reply needed", archived). */

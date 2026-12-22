@@ -29,6 +29,8 @@ repository.
   and files of the profile's repositories (never `.env` or key files); Claude Code keeps it as a session transcript on your Mac
   (`~/.claude/projects/`), so the draft can be changed later, until Claude Code's own cleanup removes
   it. See Anthropic's terms for how that data is handled.
+- **Claude Code sessions**: the ids and directories of the sessions that worked on a mail are kept in
+  `data/work.json` (90 days) and the audit log, so you can find them again. They stay on your Mac and in the backups.
 - **Backups**: a daily archive of the home folder (without caches, logs and `.env`) goes to the folder
   you set as `BACKUP_DIR`, by default your iCloud Drive.
 
