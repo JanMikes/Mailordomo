@@ -14,6 +14,7 @@ with the design choices made.
 - Passwords in the macOS Keychain, profiles, the home folder, named signatures, daily backup, the
   generic skill and the public repository (2026-11-30).
 - OAuth2 sign-in for Google mailboxes without app passwords (2026-12-01).
+- Columns on wide windows, follow-ups in bulk, find a conversation (2026-12-22).
 
 ## Profiles (ideas)
 

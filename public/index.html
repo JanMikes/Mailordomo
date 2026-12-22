@@ -434,6 +434,28 @@
   .placeholder img { width: 72px; height: 72px; opacity: .9; margin-bottom: 10px; }
   .placeholder strong { display: block; color: var(--ink); font-size: 15px; }
 
+  /* ---------- dialogs: find, keyboard shortcuts ---------- */
+  dialog { border: 1px solid var(--line-strong); border-radius: 14px; padding: 0; color: var(--ink); background: var(--surface); box-shadow: 0 24px 60px -16px rgba(28, 33, 80, .45); }
+  dialog::backdrop { background: rgba(28, 33, 80, .28); }
+  #find { width: min(720px, calc(100vw - 32px)); margin-top: 9vh; }
+  #find[open] { display: flex; flex-direction: column; max-height: 76vh; }
+  #findInput { font: inherit; font-size: 17px; border: 0; border-bottom: 1px solid var(--line); padding: 15px 20px; background: none; color: var(--ink); }
+  #findInput:focus { outline: none; }
+  #findList { overflow-y: auto; padding: 6px; }
+  #findList .label { padding: 10px 14px 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+  #findList .hit { display: flex; align-items: baseline; gap: 10px; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  #findList .hit.on { background: var(--sel); }
+  #findList .hit b { flex: 0 0 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #findList .hit .t { flex: 1; min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #findList .hit .when { flex: none; }
+  #findList .hint { padding: 14px; color: var(--ink-2); font-size: 13px; }
+  #help { padding: 20px 24px 22px; width: min(620px, calc(100vw - 32px)); font-size: 14px; }
+  #help h3 { margin: 0 0 12px; font-size: 16px; }
+  #help .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 28px; }
+  #help h4 { margin: 0 0 6px; font-size: 13px; color: var(--ink-2); }
+  #help .k { display: flex; gap: 10px; padding: 3px 0; }
+  #help .k > span:first-child { flex: 0 0 84px; }
+
   /* ---------- toast ---------- */
   #toast { position: fixed; bottom: 22px; left: 50%; transform: translate(-50%, 12px); display: flex; align-items: center; gap: 14px; background: var(--ink); color: #fff; padding: 9px 10px 9px 16px; border-radius: 10px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; max-width: min(640px, 90vw); box-shadow: 0 10px 30px -10px rgba(28, 33, 80, .5); }
   #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
@@ -474,6 +496,7 @@
   <span class="identity" id="identity"></span>
   <span class="dry" id="dry" hidden>Dry run</span>
   <span class="spacer"></span>
+  <button id="findBtn" title="Find a person or a conversation">Find <kbd>/</kbd></button>
   <div class="clock" id="clock" data-state="idle" title="">
     <span class="status-icon" id="statusIcon" aria-hidden="true"></span>
     <div class="clock-text"><strong id="clockTitle">Connecting…</strong><span id="clockSub"></span></div>
@@ -501,6 +524,11 @@
   <section class="detail" id="detail"></section>
 </main>
 <div id="sessPop" role="dialog" aria-label="Claude sessions" tabindex="-1" hidden></div>
+<dialog id="help" aria-label="Keyboard shortcuts"></dialog>
+<dialog id="find" aria-label="Find a conversation">
+  <input id="findInput" type="text" placeholder="Find a person or a subject" autocomplete="off" spellcheck="false" maxlength="200" role="combobox" aria-expanded="true" aria-controls="findList">
+  <div id="findList" role="listbox"></div>
+</dialog>
 <div id="stopStrip" role="status" aria-live="polite" hidden><span id="stopText"></span><button id="stopBtn">Stop sending <kbd>U</kbd></button></div>
 <div id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastAction" hidden></button></div>
 
@@ -528,10 +556,13 @@ const state = {
   editing: false, previewMode: 'html', lastPreviewKey: null, lastListKey: null, lastScrolledId: null, busy: false,
   // The mail version the detail pane really shows, and the one it's loading (previewKey).
   shownKey: null, loadingKey: null,
-  inbox: null, inboxFilter: 'needs', inboxSel: null, threads: new Map(), notes: {},
+  inbox: null, inboxFilter: 'needs', inboxSel: null, inboxOrder: [],
+  // A reply draft opened from its inbox message: { mailId, messageId }. Approving it goes on in the inbox.
+  fromInbox: null,
+  threads: new Map(), notes: {},
   // The person page (#p/<address>) over the detail pane, the hash to go back to, cached /api/person views,
   // conversations opened there, and their lazily loaded threads.
-  person: null, personBack: '', people: new Map(), openConvs: new Set(), convThreads: new Map(),
+  person: null, personBack: '', findMessage: null, people: new Map(), openConvs: new Set(), convThreads: new Map(),
   // Per reply draft: "Also archive their other inbox messages" ticked (off by default). Sent along on approve.
   archiveSender: new Set(),
   followUps: [], fuChecked: new Set(), fuFilter: 'open', fuSel: null, fuEditing: false, fuAddFor: null,
@@ -645,8 +676,8 @@ function needsYou(c) {
   const mail = mailParts.reduce((sum, [v]) => sum + (v ?? 0), 0);
   return { mail, fu: fuPart[0] ?? 0, title: [...mailParts, fuPart].filter(([v]) => v).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`).join(' · ') || 'Nothing waiting' };
 }
-// "12" for mail only, "12 / 3" once follow-ups are waiting too (mail first, follow-ups after the slash).
-const needsYouCount = (c) => !c.mail && !c.fu ? '' : ` <span class="n">${c.mail}${c.fu ? `<span class="sep">/</span>${c.fu}` : ''}</span>`;
+// "12" for mail, and "3 due" once follow-ups are due or answered (the tooltip says what they are).
+const needsYouCount = (c) => !c.mail && !c.fu ? '' : ` <span class="n">${c.mail || ''}${c.fu ? `${c.mail ? '<span class="sep">·</span>' : ''}${c.fu} due` : ''}</span>`;
 
 /** The switcher in the header: All + each profile, with its count. Hidden with a single profile. */
 function renderProfiles() {
@@ -1399,11 +1430,8 @@ function render(force = false) {
   renderHeader();
   renderMailboxFilter();
   renderTabs();
-  setHtml($('keys'), state.tab === 'inbox'
-    ? `<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> mark as done</span>${qrOn() ? '<span><kbd>Q</kbd> quick reply</span>' : ''}<span><kbd>C</kbd> copy for Claude</span>`
-    : state.tab === 'followups'
-    ? '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>D</kbd> done</span><span><kbd>S</kbd> snooze</span><span><kbd>X</kbd> select</span>'
-    : '<span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>X</kbd> select</span>');
+  const legend = { inbox: [['J K', 'move'], ['D', 'mark as done'], ...(qrOn() ? [['Q', 'quick reply']] : [])], followups: [['J K', 'move'], ['D', 'done'], ['S', 'snooze'], ['X', 'select']] }[state.tab] ?? [['J K', 'move'], ['A', 'approve'], ['E', 'edit'], ['X', 'select']];
+  setHtml($('keys'), [...legend, ['?', 'all keys']].map(([k, label]) => `<span>${keysHtml(k)} ${label}</span>`).join(''));
   // The pane shows something else: no mail can be approved from it (isShown).
   if (state.person || state.tab === 'followups' || state.tab === 'inbox') state.shownKey = null;
   if (state.tab === 'followups') {
@@ -1434,8 +1462,9 @@ function render(force = false) {
 // the mailbox: it moves the conversation's inbox messages to the archive folder (with Undo).
 const INBOX_FILTERS = [
   { key: 'needs', label: 'Needs reply', states: ['needs-reply'] },
-  // Any state: what a Claude session (or you) has in progress or left waiting for you.
-  { key: 'work', label: 'In progress', match: (i) => i.work?.status === 'in-progress' || i.work?.status === 'waiting' },
+  // Any state: what a Claude session left for you to answer or check, and what one is working on.
+  { key: 'waiting', label: 'Waiting for you', match: (i) => i.work?.status === 'waiting' },
+  { key: 'work', label: 'In progress', match: (i) => i.work?.status === 'in-progress' },
   { key: 'drafted', label: 'Drafted', states: ['drafted'] },
   { key: 'done', label: 'No reply needed', states: ['done'] },
   { key: 'all', label: 'Everything', states: ['needs-reply', 'drafted', 'answered', 'automated', 'done', 'own', 'earlier'] },
@@ -1462,7 +1491,7 @@ function renderInboxChips() {
   const items = inboxItems().filter(itemInFilter);
   const count = (f) => items.filter((i) => inFilter(f, i)).length;
   $('chips').hidden = false;
-  setHtml($('chips'), INBOX_FILTERS.filter((f) => !['done', 'work'].includes(f.key) || count(f) || f.key === state.inboxFilter)
+  setHtml($('chips'), INBOX_FILTERS.filter((f) => !['done', 'work', 'waiting'].includes(f.key) || count(f) || f.key === state.inboxFilter)
     .map((f) => `<button class="chip${state.inboxFilter === f.key ? ' on' : ''}" data-ifilter="${f.key}">${f.label} <span class="n">${count(f)}</span></button>`)
     .join(''));
 }
@@ -1612,12 +1641,14 @@ function inboxItemHtml(i) {
 
 function renderInboxList() {
   const list = inboxVisible();
+  if (list.some((i) => i.messageId === state.inboxSel)) state.inboxOrder = list.map((i) => i.messageId);
   let html = inboxMetaHtml();
   if (!state.inbox) {
     // still loading
   } else if (!list.length) {
     const empty = {
       needs: '<strong>Nothing waiting for a reply</strong>Answered, automated and older messages of a conversation are left out. See <b>Everything</b>.',
+      waiting: '<strong>Nothing waits for you</strong>When Claude needs an answer or a check from you, the message shows up here.',
       work: '<strong>Nothing in progress</strong>Claude marks the messages it works on; you can set it on a message too.',
       drafted: '<strong>No reply drafts</strong>Ask Claude: <code>draft replies to my inbox</code>.',
       done: '<strong>Nothing marked “no reply needed”</strong>',
@@ -1783,10 +1814,10 @@ function samePersonPrompt(item) {
 }
 
 function inboxActionsHtml(item) {
-  const drafts = repliesOf(item).map((r, i) => `<button class="${i ? '' : 'primary'}" data-iact="open-draft" data-id="${r.id}">Open ${r.status === 'draft' ? 'draft ' : ''}#${r.id}</button>`).join('');
+  const drafts = repliesOf(item).map((r, i) => `<button class="${i ? '' : 'primary'}" data-iact="open-draft" data-id="${r.id}">Open ${r.status === 'draft' ? 'draft ' : ''}#${r.id}${i ? '' : ' <kbd>O</kbd>'}</button>`).join('');
   const done = item.state === 'done'
     ? '<button class="quiet" data-iact="undone">Back to needs reply</button>'
-    : item.state === 'needs-reply' ? '<button class="quiet" data-iact="done">No reply needed</button>' : '';
+    : item.state === 'needs-reply' ? '<button class="quiet" data-iact="done">No reply needed <kbd>N</kbd></button>' : '';
   const archive = `<button data-iact="archive" title="Move to the archive folder${item.earlier.length ? `, with the ${item.earlier.length} older message${item.earlier.length === 1 ? '' : 's'} of this conversation` : ''}">Mark as done <kbd>D</kbd></button>`;
   const move = moveTargets(item).length ? `<button class="quiet" data-iact="move" title="Put this message (or all mail from its sender) into another profile">Move to profile…</button>` : '';
   return `${drafts}${archive}${done}<a href="message://${encodeURIComponent(item.messageId)}"><button class="quiet">Open in Mail</button></a>${move}`;
@@ -1883,7 +1914,7 @@ function renderInboxDetail() {
         <div class="rail">
         <div class="pane pane-b">
           <div class="panel ask">
-            <label for="claudeNotes">What should the reply say? <span>optional, for Claude</span></label>
+            <label for="claudeNotes">What should the reply say? <kbd>R</kbd> <span>optional, for Claude</span></label>
             <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
             ${qrOn() ? `<div class="qr-row"><button class="primary" data-iact="quick" title="Claude reads the conversation, their history and the profile's repos (read-only) and writes the reply from your note; you review the draft before it's sent">Quick reply <kbd>Q</kbd></button>${qrPresetHtml()}<span class="spacer"></span>${copy}</div><div class="qr-status"></div>` : `<div class="qr-row">${copy}</div>`}
           </div>
@@ -1923,11 +1954,30 @@ function selectInbox(messageId) {
   render(true);
 }
 
+/**
+ * The message to show after `messageId`, also when it has left the list meanwhile (answered, archived): the one
+ * that followed it when the list was last on screen, else the one before.
+ */
+function inboxNext(messageId) {
+  const ids = new Set(inboxVisible().map((i) => i.messageId));
+  const at = state.inboxOrder.indexOf(messageId);
+  if (at < 0) return undefined;
+  return state.inboxOrder.slice(at + 1).find((id) => ids.has(id)) ?? state.inboxOrder.slice(0, at).findLast((id) => ids.has(id));
+}
+
 function moveInbox(delta) {
   const list = inboxVisible();
   if (!list.length) return;
   const i = list.findIndex((x) => x.messageId === state.inboxSel);
+  // The open one isn't listed any more: go on from where it was, not from the top.
+  if (i < 0) { const next = inboxNext(state.inboxSel); if (next) return selectInbox(next); }
   selectInbox((list[Math.min(list.length - 1, Math.max(0, i + delta))] ?? list[0]).messageId);
+}
+
+/** Opens a reply draft from its inbox message; approving it comes back to the next message (approve). */
+function openReply(mailId, messageId) {
+  state.fromInbox = { mailId, messageId };
+  select(mailId);
 }
 
 async function copyForClaude(item) {
@@ -1956,7 +2006,7 @@ async function inboxAction(action, target) {
   }
   if (action === 'move-cancel') { state.move = null; return renderMoveForm(); }
   if (action === 'move-go') return moveToProfile(item);
-  if (action === 'open-draft') return select(Number(target.dataset.id));
+  if (action === 'open-draft') return openReply(Number(target.dataset.id), item.messageId);
   if (action === 'done' || action === 'undone') {
     const list = inboxVisible();
     const at = list.findIndex((x) => x.messageId === item.messageId);
@@ -2028,6 +2078,8 @@ function qrStatusHtml(run) {
 async function quickReply(item) {
   if (!qrOn() || !item) return;
   const notes = (state.notes[item.messageId] ?? '').trim();
+  // Out of the note: the shortcuts work again while Claude writes.
+  if (document.activeElement?.id === 'claudeNotes') document.activeElement.blur();
   await act(async () => {
     const run = await api('POST', '/api/quick-replies', { ref: item.messageId, notes, preset: qrPreset() });
     state.qrMine.add(run.id);
@@ -2060,7 +2112,7 @@ function qrFinished() {
     delete state.notes[run.messageId];
     const here = state.tab === 'inbox' && !state.person && state.inboxSel === run.messageId;
     if (here && state.mails.some((m) => m.id === run.mailId)) {
-      select(run.mailId);
+      openReply(run.mailId, run.messageId);
       toast(`Draft #${run.mailId} is ready: review and approve`);
     } else {
       toast(`Draft #${run.mailId} is ready${run.suspicious ? ' (⚠ check it carefully)' : ''}`, { action: { label: 'Open', run: () => select(run.mailId) } });
@@ -2364,7 +2416,7 @@ function renderFuDetail() {
         <div class="pane pane-a"><div class="sheet-bar"><span>Conversation, newest first</span><span class="spacer"></span><span class="thread-state"></span></div><div class="inbox-thread"></div></div>
         <div class="rail">
           <div class="pane pane-b"><div class="head-notice"></div>
-            <div class="panel ask"><label for="fuNotes">What should the follow-up say? <span>optional, for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea>
+            <div class="panel ask"><label for="fuNotes">What should the follow-up say? <kbd>R</kbd> <span>optional, for Claude</span></label><textarea id="fuNotes" placeholder="e.g. apologise for the delay, the price list comes on Monday"></textarea>
               <div class="qr-row"><button class="primary" data-fuact="copy">Copy for Claude <kbd>C</kbd></button></div></div></div>
           <div class="pane pane-c"><div class="side-main"></div><details class="history"><summary></summary><ol></ol></details></div>
         </div>
@@ -2627,8 +2679,9 @@ function personBlockHtml(address, { ids = new Set(), mail } = {}) {
     + '</div>';
 }
 
-function openPerson(address) {
+function openPerson(address, messageId = null) {
   if (!address) return;
+  state.findMessage = messageId;
   if (!state.person) state.personBack = location.hash;
   state.person = address;
   state.editing = false;
@@ -2681,6 +2734,9 @@ function renderPerson(force = false) {
     el.innerHTML = `<div class="actionbar">${bar}</div><div class="scroll person-page"><div class="sheet-head"><h2>${esc(address)}</h2>${entry.error ? `<div class="notice warn"><span class="grow">${esc(entry.error)}</span></div>` : '<div class="thread-loading">Loading everything with them…</div>'}</div></div>`;
     return;
   }
+  // Opened from the search: that conversation is opened and scrolled to, once its messages are known.
+  const found = state.findMessage && p.conversations.find((c) => c.anchor === state.findMessage || c.messages?.some((x) => (x.messageId ?? x.ref) === state.findMessage));
+  if (found) state.openConvs.add(found.anchor);
   const s = p.stats;
   const stats = [
     `${s.messages} message${s.messages === 1 ? '' : 's'} in ${s.conversations} conversation${s.conversations === 1 ? '' : 's'}${s.first ? ` since ${fmtDay(s.first)}` : ''}`,
@@ -2717,6 +2773,10 @@ function renderPerson(force = false) {
   $('personNote').value = typing ?? p.note?.text ?? '';
   if (typing !== undefined) $('personNote').focus();
   if (scrollTop) el.querySelector('.scroll').scrollTop = scrollTop;
+  if (found) {
+    state.findMessage = null;
+    [...el.querySelectorAll('details.conv')].find((d) => d.dataset.anchor === found.anchor)?.scrollIntoView({ block: 'start' });
+  } else if (state.findMessage && !entry.loading) state.findMessage = null;
 }
 
 /** The prompt for Claude from the person page: their history, then whatever the owner wants. */
@@ -2740,6 +2800,20 @@ async function personAction(action) {
     const ok = await act(() => api('POST', '/api/person/note', { address, note }), note.trim() ? 'Note saved. Claude sees it with every draft to them.' : 'Note removed');
     if (ok) { forgetPerson(address); renderPerson(true); }
   }
+}
+
+/** Opens a message in the Inbox tab, whatever is filtered; false when it isn't in the inbox. */
+function showInInbox(messageId) {
+  const item = inboxItems().find((i) => i.messageId === messageId);
+  if (!item) return false;
+  state.person = null;
+  state.editing = false;
+  state.fuEditing = false;
+  state.tab = 'inbox';
+  if (!itemInFilter(item)) setMailboxFilter('');
+  if (!inboxVisible().some((i) => i.messageId === item.messageId)) state.inboxFilter = 'all';
+  selectInbox(item.messageId);
+  return true;
 }
 
 function select(id, { switchTab = true } = {}) {
@@ -2833,6 +2907,14 @@ async function approve(m) {
   const ok = await act(() => approveConfirmed(`/api/mails/${m.id}/approve`, { archive: archiveOnSend(m) || archiveSender, archiveSender }));
   if (!ok) return;
   approvedNow([m.id]);
+  const from = state.fromInbox?.mailId === m.id ? state.fromInbox.messageId : undefined;
+  state.fromInbox = null;
+  if (from) {
+    // The reply came from the inbox: go on with the next message there.
+    state.tab = 'inbox';
+    state.tag = '';
+    return selectInbox(inboxNext(from) ?? from);
+  }
   if (next) select(next.id, { switchTab: false });
 }
 
@@ -2845,7 +2927,10 @@ async function discard(m) {
 
 $('tabs').addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]')?.dataset.tab;
-  if (!tab) return;
+  if (tab) openTab(tab);
+});
+
+function openTab(tab) {
   state.tab = tab;
   state.tag = '';
   state.editing = false;
@@ -2856,7 +2941,7 @@ $('tabs').addEventListener('click', (e) => {
   state.fuEditing = false;
   history.replaceState(null, '', tab === 'inbox' ? '#inbox' : tab === 'followups' ? (state.fuSel ? `#f${state.fuSel}` : '#followups') : state.selectedId ? `#${state.selectedId}` : '#');
   render(true);
-});
+}
 
 $('mbFilter').addEventListener('change', (e) => setMailboxFilter(e.target.value));
 $('profiles').addEventListener('click', (e) => {
@@ -2951,13 +3036,8 @@ $('detail').addEventListener('click', (e) => {
   const gotoInbox = e.target.closest('[data-goto-inbox]');
   if (gotoInbox) {
     e.preventDefault();
-    const item = inboxItems().find((i) => i.messageId === gotoInbox.dataset.gotoInbox);
-    if (!item) return toast('Not in the inbox any more');
-    state.person = null;
-    state.tab = 'inbox';
-    if (!itemInFilter(item)) setMailboxFilter('');
-    if (!inboxVisible().some((i) => i.messageId === item.messageId)) state.inboxFilter = 'all';
-    return selectInbox(item.messageId);
+    if (!showInInbox(gotoInbox.dataset.gotoInbox)) toast('Not in the inbox any more');
+    return;
   }
   const nav = e.target.closest('[data-nav]');
   if (nav) return move(Number(nav.dataset.nav));
@@ -3078,7 +3158,109 @@ $('checkBtn').addEventListener('click', async () => {
 /** The key for shortcuts: Caps Lock doesn't matter. */
 const shortcutKey = (e) => (e.key.length === 1 && !e.shiftKey ? e.key.toLowerCase() : e.key);
 
+// ---------- keyboard help ----------
+const keysHtml = (keys) => keys.split(' ').map((k) => `<kbd>${esc(k)}</kbd>`).join(' ');
+const SHORTCUTS = [
+  ['Everywhere', [['1 … 6', 'the tabs, Inbox to Failed'], ['J K', 'next, previous (also ↓ ↑)'], ['Space', 'scroll the text'], ['/', 'find a conversation'], ['U', 'undo, or stop sending'], ['?', 'this list'], ['Esc', 'leave a field, close']]],
+  ['Inbox', [['R', 'write what the reply should say'], ['Q', 'quick reply (⌘↩ in the note)'], ['O', 'open its draft'], ['D', 'mark as done (archive)'], ['N', 'no reply needed'], ['C', 'copy for Claude']]],
+  ['Drafts', [['A', 'approve what’s shown'], ['E', 'edit'], ['R', 'tell Claude what to change'], ['X', 'select for approving several']]],
+  ['Follow-ups', [['D', 'done'], ['S', 'snooze for 3 working days'], ['R', 'write what it should say'], ['E', 'edit'], ['X', 'select several'], ['C', 'copy for Claude']]],
+];
+function openHelp() {
+  $('help').innerHTML = `<h3>Keyboard shortcuts</h3><div class="cols">${SHORTCUTS.map(([title, keys]) => `<div><h4>${title}</h4>${keys.map(([k, label]) => `<div class="k"><span>${keysHtml(k)}</span><span>${label}</span></div>`).join('')}</div>`).join('')}</div>`;
+  $('help').showModal();
+}
+
+// ---------- find a conversation ----------
+// People and subjects, from the local index (/api/search), plus the mails waiting here. It only finds: a result opens
+// the inbox message, the mail, or the person's page at that conversation.
+let findTimer, findRun = 0;
+let findHits = [];
+let findAt = 0;
+
+function openFind() {
+  $('find').showModal();
+  $('findInput').select();
+  if (!findHits.length) searchNow();
+}
+
+const folded = (v) => (v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+async function searchNow() {
+  const q = $('findInput').value.trim();
+  const run = ++findRun;
+  if (q.length < 2) { findHits = []; return paintFind('<div class="hint">Type a name, an address or words from a subject.</div>'); }
+  const words = folded(q).split(/\s+/);
+  const mails = state.mails.filter((m) => m.status !== 'sent' && m.status !== 'discarded' && words.every((w) => folded(`${m.to.join(' ')} ${m.cc.join(' ')} ${m.subject}`).includes(w))).slice(0, 5);
+  let data;
+  try {
+    data = await api('GET', `/api/search?q=${encodeURIComponent(q)}${scopeQs('&')}`);
+  } catch (err) {
+    if (run === findRun) { findHits = []; paintFind(`<div class="hint">Couldn’t search: ${esc(err.message)}</div>`); }
+    return;
+  }
+  // Something else was typed meanwhile.
+  if (run !== findRun) return;
+  const groups = [
+    ['Drafts and queue', mails.map((m) => ({ name: m.to.map(nameOf).join(', '), text: `#${m.id} ${m.subject}`, when: m.status, go: () => select(m.id) }))],
+    ['People', data.people.map((p) => ({ name: p.name ?? p.address, text: p.name ? p.address : '', when: `${p.messages} message${p.messages === 1 ? '' : 's'}`, go: () => openPerson(p.address) }))],
+    ['Conversations', data.conversations.map((c) => {
+      const inInbox = inboxItems().some((i) => i.messageId === c.anchor && i.state !== 'own' && i.state !== 'earlier');
+      return { name: c.name ?? c.person, text: c.subject || '(no subject)', tags: `${inInbox ? '<span class="tag">inbox</span>' : ''}${profileTag(c.profile)}`, when: fmtDay(c.date), go: () => { if (!inInbox || !showInInbox(c.anchor)) openPerson(c.person, c.anchor); } };
+    })],
+  ].filter(([, hits]) => hits.length);
+  findHits = groups.flatMap(([, hits]) => hits);
+  findAt = 0;
+  let n = 0;
+  const notes = [data.more ? 'Only the newest are listed; add a word to narrow it down.' : '', data.indexComplete ? '' : 'The mailbox index is still filling in: older mail may be missing.'].filter(Boolean).join(' ');
+  paintFind(findHits.length
+    ? groups.map(([label, hits]) => `<div class="label">${label}</div>${hits.map((h) => `<div class="hit" role="option" data-hit="${n++}"><b>${esc(h.name)}</b><span class="t">${esc(h.text)}</span>${h.tags ?? ''}<span class="when">${esc(h.when)}</span></div>`).join('')}`).join('') + (notes ? `<div class="hint">${notes}</div>` : '')
+    : `<div class="hint">Nobody and no subject matches “${esc(q)}”.${notes ? ` ${notes}` : ''}</div>`);
+}
+
+function paintFind(html) {
+  $('findList').innerHTML = html;
+  $('findList').scrollTop = 0;
+  markHit();
+}
+function markHit() {
+  for (const el of $('findList').querySelectorAll('.hit')) {
+    const on = Number(el.dataset.hit) === findAt;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-selected', on);
+    if (on) el.scrollIntoView({ block: 'nearest' });
+  }
+}
+function openHit(n) {
+  const hit = findHits[n];
+  if (!hit) return;
+  $('find').close();
+  hit.go();
+}
+$('findBtn').addEventListener('click', openFind);
+$('findInput').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(searchNow, 120); });
+$('findInput').addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    findAt = Math.max(0, Math.min(findHits.length - 1, findAt + (e.key === 'ArrowDown' ? 1 : -1)));
+    markHit();
+  }
+  if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); openHit(findAt); }
+});
+$('findList').addEventListener('click', (e) => { const hit = e.target.closest('[data-hit]'); if (hit) openHit(Number(hit.dataset.hit)); });
+// A click beside a dialog closes it.
+for (const id of ['find', 'help']) $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).close(); });
+
+/** Space and PageDown scroll the column being read, not whichever was clicked last. */
+function scrollReading(delta) {
+  const pane = $('detail').querySelector(getComputedStyle($('detail').querySelector('.panes') ?? $('detail')).display !== 'grid' ? '.scroll' : state.tab === 'inbox' || state.tab === 'followups' ? '.pane-a' : '.pane-b');
+  pane?.scrollBy({ top: delta * pane.clientHeight * 0.85 });
+}
+
 document.addEventListener('keydown', (e) => {
+  // An open dialog has the keyboard; Escape closes it by itself.
+  if ($('find').open || $('help').open) return;
   if (e.key === 'Escape' && !$('sessPop').hidden) { e.preventDefault(); return closeSessions(); }
   if (state.editing) {
     if (e.key === 'Escape') { state.editing = false; render(true); }
@@ -3090,17 +3272,33 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveFuEdit(); }
     return;
   }
-  if (e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest('input, textarea, select')) {
+    if (e.key === 'Escape' && !e.isComposing) e.target.blur();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   const key = shortcutKey(e);
   // A held key repeats: fine for moving, never for something that acts on one mail after another.
-  if (e.repeat && !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) return;
+  if (e.repeat && !['j', 'k', 'ArrowDown', 'ArrowUp', ' ', 'PageDown', 'PageUp'].includes(key)) return;
   const m = current();
   if (key === 'u' && stoppable().length) { e.preventDefault(); stopSending(); return; }
   if (key === 'u' && toastAction) { e.preventDefault(); $('toastAction').click(); return; }
+  if (key === '/') { e.preventDefault(); return openFind(); }
+  if (key === '?') { e.preventDefault(); return openHelp(); }
+  // By position, so they work on keyboards whose digits need Shift.
+  const digit = !e.shiftKey && e.code?.match(/^Digit([1-6])$/)?.[1];
+  if (digit) { e.preventDefault(); return openTab(TABS[digit - 1].key); }
   if (state.person) {
     // The mail or message under the person page isn't on screen: its shortcuts must not reach it.
     if (key === 'Escape') { e.preventDefault(); closePerson(); }
     if (key === 'c') { e.preventDefault(); personAction('copy'); }
+    return;
+  }
+  // On a focused button Space presses it.
+  if ([' ', 'PageDown', 'PageUp'].includes(key) && e.target === document.body) { e.preventDefault(); return scrollReading(key === 'PageUp' || e.shiftKey ? -1 : 1); }
+  if (key === 'r') {
+    const field = $('claudeNotes') ?? $('fuNotes') ?? $('qrInstruction');
+    if (field) { e.preventDefault(); field.focus(); field.scrollIntoView({ block: 'nearest' }); }
     return;
   }
   if (state.tab === 'followups') {
@@ -3119,6 +3317,8 @@ document.addEventListener('keydown', (e) => {
     else if (key === 'k' || key === 'ArrowUp') { e.preventDefault(); move(-1); }
     else if (key === 'c' && inboxCurrent()) { e.preventDefault(); copyForClaude(inboxCurrent()); }
     else if (key === 'q' && inboxCurrent() && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
+    else if (key === 'n' && inboxCurrent()?.state === 'needs-reply') { e.preventDefault(); inboxAction('done'); }
+    else if (key === 'o' && repliesOf(inboxCurrent() ?? {}).length) { e.preventDefault(); openReply(repliesOf(inboxCurrent())[0].id, state.inboxSel); }
     else if (key === 'd' && inboxCurrent()) { e.preventDefault(); archiveInbox(inboxCurrent()); }
     return;
   }

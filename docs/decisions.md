@@ -795,3 +795,20 @@ Bodies were already cached, but opening a conversation waited for the index sync
 page dropped its copy after 10 minutes. The UI now shows the cached conversation at once and lets the synced
 answer replace it. Not in localStorage: that would be a second copy of private mail that pruning and
 `cache --clear` never reach. The CLI keeps the synced read, because a reply must see the newest message.
+
+## 2026-12-22 — Wide windows, and a UI for a day of mail
+
+- **Columns instead of a wider column.** Text wider than about 85 characters is harder to read, so a wide window
+  shows more things next to each other: the message, the reply, who it's from. What had to be remembered while
+  scrolling (their question while judging the answer) is now on screen.
+- **Approve never sits where "Mark as done" is.** Both are pressed all day; Approve is at the draft's right edge, the
+  inbox's buttons on the left. For the same reason a held key never acts, keys never reach a mail behind another
+  page, and only the draft on screen can be approved.
+- **"Stop sending" is its own strip** for every mail in its undo window. As a message among others it was replaced by
+  the next one, just when several mails were approved in a row. It owns `U` while it's there.
+- **Undo instead of asking.** Done, snooze and archive act at once and can be undone. The snooze's undo is on the
+  server: a snooze sets the reply aside, which the page can't put back. No bulk approval by tag or for all, and an
+  answer never closes a follow-up by itself.
+- **Number keys for the tabs,** not `G` then a letter: a slow second key of such a pair would be `D`, which archives.
+- **Search finds, it doesn't read.** Names and subjects from the index are instant and need no mail server. Searching
+  the text would mean IMAP searches or a second store of private mail; folders and labels stay in the mail app.

@@ -185,14 +185,18 @@ inbox?"*. The skill drafts and shows you the ids and review links. It approves n
 `CLI_SEND` on, *"send #12"* gets you the full mail in the chat, and it's sent only after your yes. In the UI:
 
 - **A** approves the selected draft and jumps to the next one, **E** edits it, **J/K** move,
-  **X** marks drafts for bulk approval. **U** stops a mail during the undo window.
+  **X** marks drafts for bulk approval. **U** stops what you just approved during the undo window. A reply
+  stands next to the message it answers.
 - **Inbox** lists conversations that still need your reply, newest message each, with triage badges;
   **Copy for Claude** (C) turns one into a prompt; **Quick reply** (Q) has Claude write a short reply
   from your note right there (the draft appears in Drafts; "Tell Claude…" on the draft changes it);
-  **Mark as done** (D) archives it.
-- **In progress**: Claude marks the messages it works on (you can too). A small terminal icon shows which Claude
+  **Mark as done** (D) archives it, **No reply needed** (N) only hides it. Approving a reply you opened from
+  the inbox brings you back to the next message.
+- **In progress** and **Waiting for you**: Claude marks the messages it works on (you can too). A small terminal icon shows which Claude
   Code sessions worked on one, with the directory and the command to resume them.
-- **Follow-ups** shows what's due or answered; you get a notification when one is due.
+- **Follow-ups** shows what's answered or due, with the whole conversation; you get a notification when one is
+  due. **D** closes one, **S** snoozes it for three working days, both with Undo.
+- **/** finds a person or a conversation, **1**–**6** switch tabs, **?** lists every shortcut.
 
 CLI reference: `mailordomo help`.
 

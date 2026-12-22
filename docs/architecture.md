@@ -416,9 +416,12 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   Before reminding about an `expect`, it reads the whole thread (`getThread`), because the owner may have
   archived the answer before a poll saw it. A burst of due follow-ups becomes one notification. A click
   opens `#f<id>`.
+- Undo of a snooze (`unsnooze`) puts back what the snooze changed, the reply included, from a copy kept in memory;
+  it's refused once the follow-up changed again, and after a restart.
 - Storage: `data/followups/000003.json` (one file per follow-up, with `events[]`), plus lines in
   `audit.jsonl` with `followUp: <id>`. Ids show as `F3`.
-- The UI tab shows the count needing the owner (due + replied) in red, otherwise the number running. A mail's
+- The UI tab shows the count needing the owner (due + replied) in red, otherwise the number running. It lists
+  answers first, then overdue promises, then missing answers; ticked ones can be closed or snoozed together. A mail's
   detail lists its follow-ups (and what it resolves) and has an inline "Add" form. The Inbox tab tags a
   message with the open follow-ups of its conversation.
 
@@ -544,6 +547,26 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   the last 14 days) when there's more than the conversation at hand; "Copy for Claude" lists their other
   conversations.
 
+## Finding a conversation (`src/search.ts`)
+
+`GET /api/search?q=` (the UI's `/`) looks for every word of the query in the names, addresses and subject of each
+indexed message: case and accents don't matter, no message text, no IMAP. Matches are joined into conversations by
+Message-ID, In-Reply-To and References (at most 40, newest first), next to the people whose name or address matches.
+With `profile`, only that profile's messages count (`scope.ofEntry`). Results open what exists already: the inbox
+message, or the person page at that conversation.
+
+## The UI's layout (`public/index.html`)
+
+- The detail pane has a class for its page: `d-inbox` (an inbox message or a follow-up), `d-draft` (any mail,
+  `noreply` when it answers nothing), or none (person page, editors: one column).
+- `.panes` holds the columns: one below 1180 px, two from there, three from 2000 px, each scrolling by itself. The DOM
+  order is the reading order; CSS grid only places it.
+- Live updates redraw only the parts marked by a slot class (`head-main`, `head-notice`, `side-main`, …). Whatever the
+  owner types into (the note, "Tell Claude", a new follow-up, "Move to profile") sits in a slot of its own outside them.
+- `state.shownKey` is the mail version the pane really shows. `approve` and `discard` refuse anything else, so a key
+  pressed while the next draft loads can't act on an unseen one.
+- A message's text is shown as text. Its HTML appears only inside the sandboxed preview: this origin can approve mail.
+
 ## Answering several messages in one reply
 
 - `covers` on a reply (`POST /api/mails` items, PATCH; CLI `--covers`): other messages (refs or
@@ -668,6 +691,7 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | POST   | `/api/threads`                 | `{needsReply: true, mailbox?, limit ≤ 50, offset}` or `{refs}`: many conversations, one sync first; `total`, `next`, `syncedAt`, `threads`, `skipped` (same conversation), `errors` |
 | GET    | `/api/cache`                   | message cache size, header index per mailbox (messages, folders, complete, syncedAt), `history` (bodies still to download per mailbox) |
 | GET    | `/api/person?address=\|ref=[&messages=1][&text=1][&fresh=1]` | everything about one person (see People); `fresh=1` syncs a stale index first |
+| GET    | `/api/search?q=`               | people and conversations by name, address or subject, from the header index (at least 2 characters; takes `profile`) |
 | POST   | `/api/person/note`             | `{address, note}`: the owner's note about them (empty removes it)               |
 | POST   | `/api/cache/clear`             | `{index?}`: empty the message cache (and the index; rebuilt by the next syncs) |
 | GET    | `/api/attachment?ref=&index=[&inline=1]` | one attachment's bytes; `inline=1` displays raster images (sandbox CSP, nosniff) |
@@ -688,6 +712,7 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | POST   | `/api/followups`               | `{kind, what, due, note?, mailId \| ref}`: on a Mailordomo mail (draft until sent) or a message |
 | PATCH  | `/api/followups/:id`           | `kind`, `what`, `due`, `note`, `resolvedBy` (an unchanged `due` is kept)    |
 | POST   | `/api/followups/:id/snooze`    | `{due}`: new due date counted from now; sets a "replied" reply aside       |
+| POST   | `/api/followups/:id/unsnooze`  | undo of the last snooze: the old due date and the reply it set aside; 400 when it changed since |
 | POST   | `/api/followups/:id/done` / `cancel` / `reopen` | close (`{resolution?}`) or reopen                      |
 
 `POST /api/mails` items may also carry `followUps` (`[{kind, what, due, note?}]`, validated with the
