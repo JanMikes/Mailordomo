@@ -11,7 +11,7 @@ import { buildMessage, newMessageId, renderPreview, renderText, signatureImageOr
 import { changes, emitChange } from './events.ts';
 import { FollowUps, parseFollowUpId, stateOf, type FollowUp, type FollowUpInput } from './followups.ts';
 import { InboxWatcher, type Archived } from './inbox.ts';
-import { closeConnections, formAuthor, getAttachment, getMessage, getThread, getThreads, indexStats, listFolders, listMessages, MailboxError, refFor, type MessageSummary } from './mailbox.ts';
+import { closeConnections, formAuthor, getAttachment, getCachedThread, getMessage, getThread, getThreads, indexStats, listFolders, listMessages, MailboxError, refFor, type MessageSummary } from './mailbox.ts';
 import { mailIndex } from './mailindex.ts';
 import { messageCache } from './msgcache.ts';
 import { notifyNewDraft } from './notify.ts';
@@ -26,6 +26,7 @@ import { answeredBy, bareAddresses, describe as describeOverlap, goneOut, overla
 import { fillScoped, Scope, scopeOverview, type ScopedMessage } from './scope.ts';
 import { Backup, DEFAULT_BACKUP_DIR, ICLOUD_DRIVE } from './backup.ts';
 import { notify } from './notify.ts';
+import { sessionRef, Work, WORK_STATUSES, type SessionRef, type WorkMessage, type WorkRecord, type WorkStatus } from './work.ts';
 import { QuickReplies, QuickReplyError, type QuickMessage, type QuickOriginal } from './quickreply.ts';
 
 class HttpError extends Error {
@@ -46,6 +47,7 @@ const queue = new Queue(store);
 const inbox = new InboxWatcher(store);
 const followUps = new FollowUps(store);
 const people = new People({ store, inbox, followUps });
+const work = new Work();
 /** Stored mails' profiles by Message-ID (sent ones): their copies in Sent keep the mail's profile. */
 let storedProfiles: Map<string, string> | undefined;
 const storedProfile = (messageId: string) =>
@@ -79,9 +81,16 @@ queue.onReplySent = () => {
 };
 // How many messages went to the archive; a copy in each of several mailboxes counts once.
 queue.archiveConversation = async (mail) => new Set((await inbox.archiveReplied(mail)).flatMap((g) => g.messageIds)).size;
-queue.onSent = (mail) => followUps.onMailSent(mail);
+queue.onSent = (mail) => {
+  followUps.onMailSent(mail);
+  work.onMailSent(mail);
+};
 inbox.onScan = (messages) => {
   followUps.checkInbox(messages);
+  // Only when every inbox was read: one that failed may show an old picture or none.
+  if (!inbox.overview().errors.some((e) => !findMailbox(e.mailbox)?.problem)) {
+    work.checkInbox(messages, (id) => ['draft', 'queued', 'sending', 'failed'].includes(store.get(id)?.status ?? ''));
+  }
   // In the background: the inbox shows at once, each message gets its priority when it's ready.
   triage.schedule();
 };
@@ -91,6 +100,8 @@ people.profileOf = (l) => scope.ofEntry(l.mailbox, l.entry);
 people.followUpProfileOf = (f) => followUpProfile(f);
 followUps.profileOf = (f) => followUpProfile(f);
 followUps.messageProfileOf = (m) => scope.ofMessage(m);
+work.profileOf = (r) => workProfile(r);
+inbox.workFor = (m) => work.forMessage(m, scope.ofMessage(m));
 inbox.followUpsFor = (m) => followUps.forMessage(m, scope.ofMessage(m)).map((f) => ({ id: f.id, kind: f.kind, what: f.what, state: stateOf(f) }));
 const app = new Hono();
 
@@ -161,6 +172,24 @@ function followUpProfile(f: FollowUp): string {
   return f.thread.anchor ? messageProfile({ messageId: f.thread.anchor, mailbox, subject: f.thread.subject }) : defaultProfileId(mailbox);
 }
 
+/** A work record's profile: its mail's, else its message's (as it's routed now). */
+function workProfile(r: WorkRecord): string | undefined {
+  const mail = r.mailIds.map((id) => store.get(id)).find((m) => !!m);
+  if (mail) return mailProfile(mail);
+  return r.messageIds[0] && r.mailbox ? messageProfile({ messageId: r.messageIds[0], mailbox: r.mailbox, from: r.from, subject: r.subject }) : r.profile;
+}
+
+const mailWork = (mail: Mail) => work.forMail(mail, mailProfile(mail));
+
+/** The Claude Code session a CLI call comes from (its headers); none for the UI or a plain terminal. */
+const sessionOf = (c: Context): SessionRef | undefined => {
+  try {
+    return sessionRef(c.req.header('x-mailer-session'), decodeURIComponent(c.req.header('x-mailer-session-cwd') ?? ''));
+  } catch {
+    return undefined; // not URI-encoded
+  }
+};
+
 /** 404 for a message outside the requested profile: in a scoped view it doesn't exist. */
 const requireInScope = <T extends ScopedMessage & { ref?: string }>(m: T, profile: ProfileConfig | undefined): T => {
   if (profile && messageProfile(m) !== profile.id) throw new HttpError(404, `${m.messageId ?? m.ref ?? 'The message'} is not in profile ${profile.id}`);
@@ -202,7 +231,7 @@ const profileFields = (mail: Mail) => ({ profile: mailProfile(mail), ...(mail.pr
 
 /** A mail without its history and without the (possibly large) quoted original. */
 const summary = ({ events: _events, ...mail }: Mail) =>
-  withFrom({ ...(mail.reply ? { ...mail, reply: { ...mail.reply, text: undefined, html: undefined } } : mail), ...profileFields(mail as Mail), overlaps: overlapsFor(mail as Mail) });
+  withFrom({ ...(mail.reply ? { ...mail, reply: { ...mail.reply, text: undefined, html: undefined } } : mail), ...profileFields(mail as Mail), overlaps: overlapsFor(mail as Mail), work: mailWork(mail as Mail) });
 
 const readJson = async <T>(c: Context): Promise<T> => {
   const text = await c.req.text();
@@ -583,7 +612,7 @@ app.get('/api/mails', (c) => {
 
 app.get('/api/mails/:id', (c) => {
   const mail = findMail(c);
-  return c.json(withFrom({ ...mail, ...profileFields(mail), overlaps: overlapsFor(mail) }));
+  return c.json(withFrom({ ...mail, ...profileFields(mail), overlaps: overlapsFor(mail), work: mailWork(mail) }));
 });
 
 /** A draft earlier in the same batch, for the duplicate check among the batch's items. */
@@ -662,12 +691,14 @@ app.post('/api/mails', async (c) => {
   const body = await readJson<Record<string, unknown> | Record<string, unknown>[]>(c);
   const items = Array.isArray(body) ? body : Array.isArray(body.mails) ? (body.mails as Record<string, unknown>[]) : [body];
   const { created, notes, followUps: createdFollowUps } = await createDrafts(items, c.req.header('x-mailer-source'));
+  for (const m of created) work.link(m, mailProfile(m), sessionOf(c));
   return c.json({ created: created.map(summary), notes, followUps: createdFollowUps }, 201);
 });
 
 app.patch('/api/mails/:id', async (c) => {
   const mail = findMail(c);
   await editMail(mail, await readJson<Record<string, unknown>>(c));
+  work.link(mail, mailProfile(mail), sessionOf(c));
   return c.json(mail);
 });
 
@@ -834,6 +865,7 @@ app.post('/api/mails/:id/send', async (c) => {
     throw new HttpError(409, `The code does not match #${mail.id} as it is now: it changed since the preview, or the code is wrong. Show it to the owner again (mailordomo send ${mail.id}).`);
   }
   approve(mail, duplicateCheck(mail, new Set(), confirmDuplicate === true), false, false, `from the CLI on the owner's confirmed request (code ${sendCode(mail)})`);
+  work.link(mail, mailProfile(mail), sessionOf(c));
   notify(`#${mail.id} to ${mail.to.join(', ')} "${mail.subject}" was approved from Claude Code`, { id: mail.id, title: 'Mailordomo — sending' });
   return c.json({ ...withFrom({ ...mail, ...profileFields(mail) }), undoSeconds: config.queue.undoSeconds });
 });
@@ -1002,7 +1034,7 @@ app.post('/api/routing', async (c) => {
 // ---- mailbox (read-only IMAP) ----
 
 /** Adds our mails that reply to each message, so Claude sees what is already handled, and the message's profile. */
-const withReplies = (m: MessageSummary) => ({ ...m, profile: messageProfile(m), replies: repliesTo(m.messageId).map((r) => ({ id: r.id, status: r.status })) });
+const withReplies = (m: MessageSummary) => ({ ...m, profile: messageProfile(m), replies: repliesTo(m.messageId).map((r) => ({ id: r.id, status: r.status })), work: work.forMessage(m, messageProfile(m)) });
 
 /** `?mailbox=<id>` for one mailbox; all of them otherwise (with `?profile=`, the profile's). Unreachable mailboxes are in `errors`. */
 app.get('/api/folders', async (c) => {
@@ -1090,6 +1122,7 @@ app.post('/api/inbox/done', async (c) => {
   const message = inbox.find(ref);
   if (!message?.messageId) throw new HttpError(404, `${ref} is not in the inbox (any more). Refresh and try again.`);
   inbox.setDone(message.messageId, Boolean(done));
+  if (done) work.finish(message, messageProfile(message), 'no reply needed');
   return c.json(inbox.overview().items.find((i) => i.messageId === message.messageId));
 });
 
@@ -1102,7 +1135,10 @@ app.post('/api/inbox/archive', async (c) => {
   if (!ref) throw new ValidationError('Pass {"ref": "<inbox:uid or Message-ID>"}');
   const message = inbox.find(ref);
   if (!message?.messageId) throw new HttpError(404, `${ref} is not in the inbox (any more). Refresh and try again.`);
-  return c.json({ archived: await inbox.archive(message), dryRun: config.dryRun });
+  const profile = messageProfile(message);
+  const archived = await inbox.archive(message);
+  work.finish(message, profile, 'archived');
+  return c.json({ archived, dryRun: config.dryRun });
 });
 
 app.post('/api/inbox/unarchive', async (c) => {
@@ -1147,12 +1183,16 @@ app.get('/api/attachment', async (c) => {
   });
 });
 
-/** The conversation (from the local index + cache; `source=imap` reads it straight from IMAP). */
+/**
+ * The conversation (from the local index + cache; `source=imap` reads it straight from IMAP). `cached=1`: at
+ * once, only what's already on this Mac, without looking for newer mail; the UI shows it while the normal
+ * request runs. Messages whose text isn't downloaded yet have `pending`; an unknown conversation is [].
+ */
 /** With `?profile=`: the asked-for message must be in it (else 404), and only the profile's messages are listed. */
 app.get('/api/thread', async (c) => {
   const profile = scopeOf(c);
   const ref = refParam(c);
-  const thread = (await getThread(ref, 30, { source: c.req.query('source') === 'imap' ? 'imap' : undefined })).map(withReplies);
+  const thread = (await (c.req.query('cached') === '1' ? getCachedThread(ref) : getThread(ref, 30, { source: c.req.query('source') === 'imap' ? 'imap' : undefined }))).map(withReplies);
   if (!profile) return c.json(thread);
   const asked = inbox.find(ref) ?? thread.find((m) => m.ref.toLowerCase() === ref.trim().toLowerCase() || m.messageId === ref.trim() || m.messageId === `<${ref.trim()}>`);
   if (asked) requireInScope(asked, profile);
@@ -1260,6 +1300,57 @@ app.post('/api/cache/clear', async (c) => {
   const removed = messageCache.clear();
   if (index) mailIndex.clear();
   return c.json({ removed, index: !!index });
+});
+
+// ---- work: who works on what (src/work.ts) ----
+
+const workEntry = (r: WorkRecord) => ({ ...r, profile: workProfile(r), mails: r.mailIds.flatMap((id) => { const m = store.get(id); return m ? [{ id: m.id, status: m.status, subject: m.subject }] : []; }) });
+
+/** Conversations and mails being worked on, newest first (`?all=1`: also finished ones and ones only linked to a session). */
+app.get('/api/work', (c) => {
+  const profile = scopeOf(c);
+  const all = c.req.query('all') === '1';
+  return c.json(work.all().filter((r) => all || (r.status && r.status !== 'done')).map(workEntry).filter((r) => !profile || r.profile === profile.id));
+});
+
+/** A message by ref or Message-ID, without IMAP when the inbox view or the index knows it. */
+async function workMessage(ref: string): Promise<{ message: WorkMessage; inInbox: boolean; profile: string }> {
+  const id = ref.trim();
+  const shown = inbox.find(id);
+  const located = shown ? undefined : mailIndex.find(id.startsWith('<') ? id : `<${id}>`)[0];
+  const m = shown ?? (located ? { ...located.entry, mailbox: located.mailbox } : await getMessage(id));
+  if (!m.messageId) throw new ValidationError(`${ref} has no Message-ID, so it can't be tracked`);
+  const own = !!m.from && ownAddresses().has(bareAddress(m.from));
+  const { messageId, inReplyTo, references, from, subject, mailbox } = m;
+  return { message: { messageId, inReplyTo, references, from, subject, mailbox, own }, inInbox: !!shown, profile: located ? scope.ofEntry(located.mailbox, located.entry) : messageProfile(m as ScopedMessage) };
+}
+
+/**
+ * `{ref | mailId, status: "in-progress"|"waiting"|"done"|null, note?, profile?}`: only a marker, the mail
+ * and the mailbox stay as they are. From the CLI in a Claude Code session, the session is linked too;
+ * `other` is another session that had it in progress.
+ */
+app.post('/api/work', async (c) => {
+  const { ref, mailId, status, note, profile: rawProfile, ...unknown } = await readJson<Record<string, unknown>>(c);
+  if (Object.keys(unknown).length) throw new ValidationError(`Unknown field(s): ${Object.keys(unknown).join(', ')} (allowed: ref or mailId, status, note, profile)`);
+  if ((ref === undefined) === (mailId === undefined)) throw new ValidationError('Pass exactly one of "ref" (a mailbox message) or "mailId" (a Mailordomo mail)');
+  if (status !== null && !WORK_STATUSES.includes(status as WorkStatus)) throw new ValidationError(`status must be one of ${WORK_STATUSES.join(', ')} or null`);
+  if (note !== undefined && typeof note !== 'string') throw new ValidationError('"note" must be text');
+  const expected = profileParam(rawProfile);
+  const sameProfile = (actual: string, what: string) => {
+    if (expected && actual !== expected.id) throw new HttpError(409, `${what} belongs to profile ${actual}, not ${expected.id} (pass --profile ${actual} if that's meant)`);
+  };
+  const options = { session: sessionOf(c), note };
+  if (mailId !== undefined) {
+    const mail = store.get(Number(mailId));
+    if (!mail) throw new HttpError(404, `Mail #${String(mailId)} not found`);
+    sameProfile(mailProfile(mail), `Mail #${mail.id}`);
+    return c.json({ subject: mail.subject, ...work.set({ mail }, mailProfile(mail), status as WorkStatus | null, options) });
+  }
+  if (typeof ref !== 'string' || !ref.trim()) throw new ValidationError('"ref" must be a ref or Message-ID');
+  const { message, inInbox, profile } = await workMessage(ref);
+  sameProfile(profile, ref);
+  return c.json({ subject: message.subject, ...work.set({ message, inInbox }, profile, status as WorkStatus | null, options) });
 });
 
 // ---- follow-ups ----
@@ -1453,6 +1544,7 @@ const quickReplies = new QuickReplies({
   remember: (mail, session, detail) => {
     mail.quickReply = session;
     store.record(mail, 'quick-reply', detail);
+    work.link(mail, mailProfile(mail), sessionRef(session.session, session.cwd));
   },
 });
 

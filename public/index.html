@@ -106,15 +106,16 @@
   main { flex: 1; display: grid; grid-template-columns: minmax(330px, 410px) 1fr; min-height: 0; }
   aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
 
-  .tabs { display: flex; justify-content: space-between; gap: 0; padding: 12px 8px 10px; overflow-x: auto; scrollbar-width: none; }
-  .tab { flex: none; justify-content: center; gap: 4px; border: 0; background: transparent; color: var(--ink-2); padding: 7px 5px; border-radius: 8px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  /* Wraps rather than cutting a tab off (long counts, a narrow window). */
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 12px 10px 10px; }
+  .tab { flex: none; justify-content: center; gap: 4px; border: 0; background: transparent; color: var(--ink-2); padding: 7px 6px; border-radius: 8px; font-weight: 600; font-size: 13px; white-space: nowrap; }
   .tab:hover { background: var(--sel); color: var(--ink); }
   .tab .n { font: 500 11px var(--mono); color: var(--ink-3); }
   .tab.active { background: var(--navy); color: #fff; }
   .tab.active .n { color: #C9CDF0; }
   .tab.alert .n { color: #fff; background: var(--red); border-radius: 99px; padding: 0 6px; }
 
-  .chips { display: flex; gap: 6px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; max-height: 98px; overflow-y: auto; }
   /* Mailbox filter: all mailboxes (default) or one, for every tab. */
   .mb-filter { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0 16px; font-size: 12px; color: var(--ink-3); }
   .mb-filter select { flex: 1; min-width: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
@@ -160,6 +161,24 @@
   .item.p-high { box-shadow: inset 3px 0 0 var(--amber); }
   .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--line-strong); border-top-color: var(--navy); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  /* Who works on it: a status, and the Claude sessions behind a small terminal icon. */
+  .work { flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 99px; white-space: nowrap; }
+  .work.in-progress { color: #fff; background: var(--navy); }
+  .work.waiting { color: var(--amber); background: var(--amber-soft); }
+  .work.done { color: var(--mint); background: var(--mint-soft); }
+  button.sess { flex: none; gap: 3px; padding: 1px 5px; border-radius: 6px; border-color: var(--line); color: var(--ink-2); font: 500 11px var(--mono); }
+  button.sess:hover { color: var(--navy); border-color: var(--navy); }
+  button.sess svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .work-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .work-row select { font: inherit; font-size: 12px; color: var(--ink); padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); }
+  .work-row .meta { color: var(--ink-3); font-size: 12px; }
+  #sessPop { position: fixed; z-index: 20; width: min(440px, calc(100vw - 24px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 12px 32px -10px rgba(28, 33, 80, .35); font-size: 13px; }
+  #sessPop h3 { margin: 0 0 6px; font-size: 13px; }
+  #sessPop .s { padding: 8px 0; border-top: 1px solid var(--line); }
+  #sessPop .s div { word-break: break-all; }
+  #sessPop .s .meta { color: var(--ink-3); font-size: 12px; margin: 2px 0 6px; }
+  #sessPop .s button { font-size: 12px; padding: 3px 9px; }
+  .thread-state { display: flex; align-items: center; gap: 6px; }
   .triage-why { color: var(--ink-2); }
   .triage-meta { color: var(--ink-3); font-size: 12px; }
   .prio-set { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
@@ -396,6 +415,7 @@
   </aside>
   <section class="detail" id="detail"></section>
 </main>
+<div id="sessPop" role="dialog" aria-label="Claude sessions" tabindex="-1" hidden></div>
 <div id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastAction" hidden></button></div>
 
 <script>
@@ -816,7 +836,9 @@ function renderTabs() {
       : count(t);
     const urgent = t.key === 'inbox' && inboxItems().some((i) => i.state === 'needs-reply' && prioOf(i) === 'urgent' && itemInFilter(i));
     const alert = (t.key === 'failed' || (t.key === 'followups' && fu.attention) || urgent) && n > 0 && state.tab !== t.key;
-    return `<button class="tab${t.key === state.tab ? ' active' : ''}${alert ? ' alert' : ''}" data-tab="${t.key}">${t.label} <span class="n">${n}</span></button>`;
+    // Room for what matters: no zeros, and Sent's total (it only grows) in the tooltip.
+    const shown = n && t.key !== 'sent' ? ` <span class="n">${n}</span>` : '';
+    return `<button class="tab${t.key === state.tab ? ' active' : ''}${alert ? ' alert' : ''}" data-tab="${t.key}" title="${t.label}: ${n}">${t.label}${shown}</button>`;
   }).join(''));
   const discarded = count(TABS.find((t) => t.key === 'discarded'));
   $('discardedBtn').textContent = state.tab === 'discarded' ? '← Back to drafts' : `Discarded (${discarded})`;
@@ -872,7 +894,7 @@ function itemLead(m, index) {
 
 function renderList() {
   const list = visible();
-  const key = JSON.stringify([state.tab, state.tag, state.profile, profiles().length, state.selectedId, [...state.checked], list.map((m, i) => [m.id, m.updatedAt, itemWhen(m, i)])]);
+  const key = JSON.stringify([state.tab, state.tag, state.profile, profiles().length, state.selectedId, [...state.checked], list.map((m, i) => [m.id, m.updatedAt, itemWhen(m, i), m.work])]);
   if (key === state.lastListKey) return;
   state.lastListKey = key;
   if (!list.length) {
@@ -903,7 +925,7 @@ function renderList() {
     setHtml(item.querySelector('.who'), esc(m.to.map(nameOf).join(', ')));
     setHtml(item.querySelector('.when'), itemWhen(m, i));
     setHtml(item.querySelector('.subj'), `${m.attachments?.length ? '📎 ' : ''}${esc(m.subject)}`);
-    setHtml(item.querySelector('.row3'), `<span class="snippet">${sub}</span>${profileTag(m.profile)}${mailboxTag(m.mailbox)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}`);
+    setHtml(item.querySelector('.row3'), `<span class="snippet">${sub}</span>${workTagsHtml(m.work)}${profileTag(m.profile)}${mailboxTag(m.mailbox)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}`);
   });
   if (rebuild || state.lastScrolledId !== state.selectedId) el.querySelector('.item.selected')?.scrollIntoView({ block: 'nearest' });
   state.lastScrolledId = state.selectedId;
@@ -932,7 +954,8 @@ function envelopeHtml(m) {
     + (m.reply ? `<dt>In reply to</dt><dd class="re">${replyHtml(m.reply)}</dd>` : '')
     + (m.covers?.length ? `<dt>Also answers</dt><dd class="re">${m.covers.map((c) => `<b>${esc(nameOf(c.from ?? '?'))}</b>: ${esc(c.subject || '(no subject)')}, ${fmt(c.date)}`).join('<br>')}</dd>` : '')
     + (m.tag ? `<dt>Tag</dt><dd><span class="tag">${esc(m.tag)}</span></dd>` : '')
-    + (multiProfile() && m.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(m.profile)}">${esc(profileLabel(m.profile))}</span></dd>` : '');
+    + (multiProfile() && m.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(m.profile)}">${esc(profileLabel(m.profile))}</span></dd>` : '')
+    + workRowHtml(m.work, m.status !== 'sent' && m.status !== 'discarded');
 }
 
 /**
@@ -1259,10 +1282,13 @@ function render(force = false) {
 // the mailbox: it moves the conversation's inbox messages to the archive folder (with Undo).
 const INBOX_FILTERS = [
   { key: 'needs', label: 'Needs reply', states: ['needs-reply'] },
+  // Any state: what a Claude session (or you) has in progress or left waiting for you.
+  { key: 'work', label: 'In progress', match: (i) => i.work?.status === 'in-progress' || i.work?.status === 'waiting' },
   { key: 'drafted', label: 'Drafted', states: ['drafted'] },
   { key: 'done', label: 'No reply needed', states: ['done'] },
   { key: 'all', label: 'Everything', states: ['needs-reply', 'drafted', 'answered', 'automated', 'done', 'own', 'earlier'] },
 ];
+const inFilter = (f, i) => (f.match ? f.match(i) : f.states.includes(i.state));
 const THREAD_TTL_MS = 10 * 60 * 1000;
 const STATE_LABEL = { 'needs-reply': 'needs reply', drafted: 'drafted', answered: 'answered', automated: 'automated', done: 'no reply needed', own: 'from you', earlier: 'earlier' };
 
@@ -1273,7 +1299,7 @@ const inboxCurrent = () => inboxItems().find((i) => i.messageId === state.inboxS
 
 function inboxVisible() {
   const filter = INBOX_FILTERS.find((f) => f.key === state.inboxFilter) ?? INBOX_FILTERS[0];
-  const list = inboxItems().filter((i) => filter.states.includes(i.state) && itemInFilter(i));
+  const list = inboxItems().filter((i) => inFilter(filter, i) && itemInFilter(i));
   if (filter.key !== 'needs') return list;
   // Urgent, then high, on top; the rest stays newest first. Stable, so date order holds within a level.
   const top = (i) => (prioOf(i) === 'urgent' ? 2 : prioOf(i) === 'high' ? 1 : 0);
@@ -1281,11 +1307,11 @@ function inboxVisible() {
 }
 
 function renderInboxChips() {
-  const counts = {};
-  for (const i of inboxItems()) if (itemInFilter(i)) counts[i.state] = (counts[i.state] ?? 0) + 1;
+  const items = inboxItems().filter(itemInFilter);
+  const count = (f) => items.filter((i) => inFilter(f, i)).length;
   $('chips').hidden = false;
-  setHtml($('chips'), INBOX_FILTERS.filter((f) => f.key !== 'done' || counts.done)
-    .map((f) => `<button class="chip${state.inboxFilter === f.key ? ' on' : ''}" data-ifilter="${f.key}">${f.label} <span class="n">${f.states.reduce((n, s) => n + (counts[s] ?? 0), 0)}</span></button>`)
+  setHtml($('chips'), INBOX_FILTERS.filter((f) => !['done', 'work'].includes(f.key) || count(f) || f.key === state.inboxFilter)
+    .map((f) => `<button class="chip${state.inboxFilter === f.key ? ' on' : ''}" data-ifilter="${f.key}">${f.label} <span class="n">${count(f)}</span></button>`)
     .join(''));
 }
 
@@ -1402,6 +1428,7 @@ function prioButtonsHtml(item, { retry = false } = {}) {
 
 function inboxItemHtml(i) {
   const tags = [
+    workTagsHtml(i.work),
     profileTag(i.profile),
     mailboxTag(i.mailbox),
     repliesOf(i).length ? `<span class="tag t-ok">${repliesOf(i).map((r) => `#${r.id} ${r.status}`).join(', ')}</span>` : '',
@@ -1431,6 +1458,7 @@ function renderInboxList() {
   } else if (!list.length) {
     const empty = {
       needs: '<strong>Nothing waiting for a reply</strong>Answered, automated and older messages of a conversation are left out. See <b>Everything</b>.',
+      work: '<strong>Nothing in progress</strong>Claude marks the messages it works on; you can set it on a message too.',
       drafted: '<strong>No reply drafts</strong>Ask Claude: <code>draft replies to my inbox</code>.',
       done: '<strong>Nothing marked “no reply needed”</strong>',
       all: '<strong>Your inbox is empty</strong>',
@@ -1460,25 +1488,44 @@ function renderInboxList() {
   }
 }
 
-/** The conversation, from IMAP (all folders), cached for a while per message. */
-function threadFor(item) {
-  const cached = state.threads.get(item.messageId);
-  if (cached && (cached.loading || Date.now() - cached.at < THREAD_TTL_MS)) return cached;
-  const entry = { loading: true, at: Date.now() };
-  state.threads.set(item.messageId, entry);
-  api('GET', `/api/thread?ref=${encodeURIComponent(item.messageId)}${scopeQs('&')}`)
+/**
+ * Loads a conversation into `entry`. A message never changes once it exists, so what's already on this Mac
+ * shows at once (`cached=1`), while the normal request looks for newer ones; its answer always wins.
+ * `done` renders, after each step.
+ */
+function loadThread(entry, ref, done) {
+  const url = `/api/thread?ref=${encodeURIComponent(ref)}${scopeQs('&')}`;
+  Object.assign(entry, { loading: true, error: undefined });
+  if (!entry.messages) {
+    api('GET', `${url}&cached=1`)
+      .then((messages) => { if (entry.loading && messages.length) { entry.messages = messages; done(); } })
+      .catch(() => { /* the normal request says what's wrong */ });
+  }
+  api('GET', url)
     .then((messages) => Object.assign(entry, { loading: false, messages, at: Date.now() }))
     .catch((err) => Object.assign(entry, { loading: false, error: err.message, at: Date.now() - THREAD_TTL_MS + 30_000 }))
-    .finally(() => state.tab === 'inbox' && renderInboxDetail());
+    .finally(done);
+}
+
+/** The conversation of an inbox message; looked at again after a while, with the known messages kept on screen. */
+function threadFor(item) {
+  const entry = state.threads.get(item.messageId) ?? {};
+  if (entry.loading || Date.now() - entry.at < THREAD_TTL_MS) return entry;
+  state.threads.set(item.messageId, entry);
+  loadThread(entry, item.messageId, () => state.tab === 'inbox' && !state.person && renderInboxDetail());
   return entry;
 }
 
+/** What the line above a conversation says while (or if) looking for newer messages is still going on. */
+const threadStateHtml = (t) => (t.loading && t.messages ? '<span class="spin"></span> checking for newer messages…' : '');
+
 function threadHtml(item) {
   const t = threadFor(item);
-  if (t.loading && !t.messages) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
-  if (t.error) return `<div class="notice warn"><span class="grow">Couldn’t load the conversation: ${esc(t.error)}</span></div>`;
+  if (!t.messages && !t.error) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
+  if (!t.messages) return `<div class="notice warn"><span class="grow">Couldn’t load the conversation: ${esc(t.error)}</span></div>`;
+  const stale = t.error ? `<div class="notice warn" style="margin:0 0 10px"><span class="grow">Couldn’t look for newer messages: ${esc(t.error)}</span></div>` : '';
   // Newest first: the message to answer is on top, the history below it.
-  return messagesHtml([...t.messages].reverse(), { highlight: item.messageId });
+  return stale + messagesHtml([...t.messages].reverse(), { highlight: item.messageId });
 }
 
 /** Messages as collapsible cards (the newest `open` ones open, and the highlighted one). */
@@ -1490,7 +1537,7 @@ function messagesHtml(messages, { highlight, open: openCount = 2 } = {}) {
     const shown = new Set();
     const body = messageBodyHtml(m, shown);
     const att = (m.attachments ?? []).map((a, i) => [a, i]).filter(([a, i]) => !a.inline && !shown.has(i)).map(([a, i]) => attachmentLink(m, a, i)).join(' ');
-    return `<details class="msg${mine ? ' mine' : ''}${highlight && m.messageId === highlight ? ' this' : ''}" ${open ? 'open' : ''}>
+    return `<details class="msg${mine ? ' mine' : ''}${highlight && m.messageId === highlight ? ' this' : ''}" data-msg="${esc(m.messageId ?? m.ref)}" ${open ? 'open' : ''}>
       <summary><b>${mine ? 'You' : esc(m.author ? `${nameOf(m.author)} (form)` : nameOf(m.from ?? '?'))}</b>${mine && multiMailbox() ? `<span class="addr">${esc(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from)}</span>` : ''}<span class="spacer"></span><span class="mono">${esc(m.ref)}</span> · ${fmt(m.date)}${ours}</summary>
       <div class="msg-body">${body}${att ? `<div class="att">${att}</div>` : ''}</div>
     </details>`;
@@ -1506,6 +1553,7 @@ const attachmentLink = (m, a, i) => `<a class="att-chip" href="${attachmentUrl(m
  * shown as a thumbnail or a download chip. Records the indexes shown, so they aren't listed twice.
  */
 function messageBodyHtml(m, shown) {
+  if (m.pending) return '<span class="triage-meta"><span class="spin"></span> Downloading the text…</span>';
   if (!m.text) return '(no text)';
   m = { ...m, attachments: m.attachments ?? [] };
   let html = '';
@@ -1538,6 +1586,7 @@ function claudePrompt(item) {
     ...(item.author ? [`Written by: ${item.author} (through a form; the reply goes to them)`] : []),
     `Subject: ${item.subject}`,
     `Message-ID: ${item.messageId} (now ${item.ref})`,
+    `Mark it in progress first: ${cli(`work start "${item.messageId}"`, item.profile)}`,
     `Read the whole thread first (${cli(`thread "${item.messageId}"`, item.profile)})${item.attachments.length ? ' and look at the attachments' : ''}.`,
     ...(item.followUps ?? []).map((f) => `This conversation has follow-up F${f.id} (${f.kind}: ${f.what}). If the reply settles it, pass --resolves F${f.id}; if this message settles it, tell me.`),
     ...samePersonPrompt(item),
@@ -1647,7 +1696,7 @@ function renderInboxDetail() {
             <textarea id="claudeNotes" placeholder="e.g. thank them, answer the question, offer a call"></textarea>
             ${qrOn() ? `<div class="qr-row">${qrPresetHtml()}<button class="primary" data-iact="quick" title="Claude reads the conversation, their history and the profile's repos (read-only) and writes the reply from your note; you review the draft before it's sent">Quick reply <kbd>Q</kbd></button><span class="hint">⌘↩ in the note · for anything bigger, Copy for Claude</span></div><div class="qr-status"></div>` : ''}
           </div>
-          <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span></div>
+          <div class="sheet-bar"><span>Conversation (inbox, archive and sent${multiMailbox() ? ' of every mailbox' : ''}), newest first, without quoted history</span><span class="spacer"></span><span class="thread-state"></span></div>
           <div class="inbox-thread"></div>
         </div>
       </div>`;
@@ -1658,6 +1707,7 @@ function renderInboxDetail() {
     + `<dt>Date</dt><dd>${fmt(item.date)} · <span class="mono">${esc(item.ref)}</span></dd>`
     + (item.state !== 'needs-reply' ? `<dt>State</dt><dd>${esc(STATE_LABEL[item.state])}${item.reason ? ` · ${esc(item.reason)}` : ''}</dd>` : '')
     + (multiProfile() && item.profile ? `<dt>Profile</dt><dd><span class="tag prof" style="${profileStyle(item.profile)}">${esc(profileLabel(item.profile))}</span></dd>` : '')
+    + workRowHtml(item.work)
     + triageDetailHtml(item);
   setHtml(el.querySelector('.actionbar'), `${inboxNavHtml(item)}<span class="spacer"></span>${inboxActionsHtml(item)}`);
   setHtml(el.querySelector('.head-main'), `<h2>${esc(item.subject || '(no subject)')}</h2><dl class="envelope">${env}</dl>${item.state === 'own' ? '' : personBlockHtml(personOfMsg(item), { ids: new Set([item.messageId]) })}`);
@@ -1670,7 +1720,13 @@ function renderInboxDetail() {
     // A finished one only while its draft is still the reply.
     setHtml(status, run && (run.state !== 'done' || repliesOf(item).some((r) => r.id === run.mailId)) ? qrStatusHtml(run) : '');
   }
-  setHtml(el.querySelector('.inbox-thread'), threadHtml(item));
+  // Newer messages may arrive while an older one is being read: keep what the owner opened or closed.
+  const box = el.querySelector('.inbox-thread');
+  const before = box._html;
+  const toggled = new Map([...box.querySelectorAll('details.msg')].map((d) => [d.dataset.msg, d.open]));
+  setHtml(box, threadHtml(item));
+  if (box._html !== before) for (const d of box.querySelectorAll('details.msg')) if (toggled.has(d.dataset.msg)) d.open = toggled.get(d.dataset.msg);
+  setHtml(el.querySelector('.thread-state'), threadStateHtml(threadFor(item)));
 }
 
 function selectInbox(messageId) {
@@ -1700,7 +1756,8 @@ async function copyForClaude(item) {
 async function inboxAction(action, target) {
   const item = inboxCurrent();
   if (action === 'refresh') {
-    state.threads.clear();
+    // Look again for newer messages, without blanking what's shown.
+    for (const t of state.threads.values()) t.at = 0;
     return act(async () => { state.inbox = await api('POST', `/api/inbox/refresh${scopeQs()}`); });
   }
   if (!item) return;
@@ -1840,10 +1897,8 @@ function renderQrSlot(m) {
 }
 
 /** `cd <dir> && claude --resume <id>`: the session with the owner's own setup, in their terminal. */
-async function copyResumeCommand(m) {
-  const q = m?.quickReply;
-  if (!q) return;
-  const command = `cd '${q.cwd.replaceAll("'", `'\\''`)}' && claude --resume ${q.session}`;
+async function copyResumeCommand(cwd, session) {
+  const command = `cd '${cwd.replaceAll("'", `'\\''`)}' && claude --resume ${session}`;
   try {
     await navigator.clipboard.writeText(command);
     toast('Copied. Paste it into a terminal to continue this conversation with Claude.');
@@ -1856,6 +1911,57 @@ $('detail').addEventListener('keydown', (e) => {
   if (e.target.id === 'claudeNotes' && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && qrOn()) { e.preventDefault(); quickReply(inboxCurrent()); }
   else if (e.target.id === 'qrInstruction' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); reviseDraft(current()); }
 });
+
+// ---------- who works on it ----------
+// A status on a conversation or mail ("In progress", "Waiting for you", "Done") and the Claude Code sessions
+// that worked on it (src/work.ts). Claude sets it from the CLI; the owner can change it here.
+const WORK_LABEL = { 'in-progress': 'In progress', waiting: 'Waiting for you', done: 'Done' };
+const workBadge = (w) => (w?.status ? `<span class="work ${w.status}" title="${esc(`${WORK_LABEL[w.status]} since ${fmt(w.since)}${w.note ? ` · ${w.note}` : ''}`)}">${WORK_LABEL[w.status]}</span>` : '');
+const sessionsButton = (w) => (w?.sessions.length ? `<button class="sess" type="button" data-sessions="${w.id}" title="Claude session${w.sessions.length === 1 ? '' : 's'} that worked on it" aria-label="Show the Claude sessions that worked on it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg>${w.sessions.length > 1 ? w.sessions.length : ''}</button>` : '');
+const workTagsHtml = (w) => workBadge(w) + sessionsButton(w);
+
+/** The "Claude" row of an envelope: the status (changeable), since when and why, the sessions. */
+function workRowHtml(w, editable = true) {
+  if (!editable && !w) return '';
+  const options = [['', 'No status'], ...Object.entries(WORK_LABEL)].map(([v, label]) => `<option value="${v}" ${v === (w?.status ?? '') ? 'selected' : ''}>${label}</option>`).join('');
+  const meta = w?.status ? `<span class="meta">since ${esc(relTime(w.since))}${w.note ? ` · ${esc(w.note)}` : ''}</span>` : '';
+  return `<dt>Work</dt><dd class="work-row">${editable ? `<select data-work-status aria-label="Work status">${options}</select>` : workBadge(w)}${meta}${sessionsButton(w)}</dd>`;
+}
+
+async function setWork(status) {
+  const target = state.tab === 'inbox' ? { ref: inboxCurrent()?.messageId } : { mailId: current()?.id };
+  const ok = await act(() => api('POST', '/api/work', { ...target, status: status || null }), status ? `Marked “${WORK_LABEL[status]}”` : 'Status cleared');
+  // Not saved: show the stored one again.
+  if (!ok) { $('detail').querySelector('.head-main')._html = undefined; render(true); }
+}
+
+/** Every work record on screen, by id (they come with inbox items and mails). */
+const workById = (id) => [...inboxItems(), ...state.mails].find((x) => x.work?.id === id)?.work;
+
+function openSessions(button) {
+  const w = workById(Number(button.dataset.sessions));
+  const pop = $('sessPop');
+  if (!w) return;
+  pop.innerHTML = `<h3>Claude session${w.sessions.length === 1 ? '' : 's'}</h3>${[...w.sessions].reverse().map((s) => `<div class="s"><div class="mono">${esc(s.cwd)}</div><div class="mono">${esc(s.id)}</div>
+    <div class="meta">started ${esc(fmt(s.startedAt))} · last active ${esc(relTime(s.lastAt))}</div>
+    <button data-resume data-cwd="${esc(s.cwd)}" data-session="${esc(s.id)}" title="Copies a command for your terminal: goes to the directory and resumes the session">Copy resume command</button></div>`).join('')}`;
+  pop.hidden = false;
+  const at = button.getBoundingClientRect();
+  const { width, height } = pop.getBoundingClientRect();
+  pop.style.left = `${Math.max(12, Math.min(at.left, innerWidth - width - 12))}px`;
+  pop.style.top = `${at.bottom + 6 + height > innerHeight ? Math.max(12, at.top - height - 6) : at.bottom + 6}px`;
+  pop.focus();
+}
+const closeSessions = () => { $('sessPop').hidden = true; };
+
+// First (capture): a click on the icon only opens the sessions, it doesn't select the row; one elsewhere closes them.
+document.addEventListener('click', (e) => {
+  const button = e.target.closest('[data-sessions]');
+  if (button) { e.stopPropagation(); e.preventDefault(); return openSessions(button); }
+  const resume = e.target.closest('[data-resume]');
+  if (resume) return copyResumeCommand(resume.dataset.cwd, resume.dataset.session);
+  if (!e.target.closest('#sessPop')) closeSessions();
+}, true);
 
 // ---------- follow-ups ----------
 // What the owner promised in a mail, or an answer they're waiting for, tied to the conversation. One added
@@ -2291,19 +2397,16 @@ function convBodyHtml(c) {
   const own = c.messages ?? [];
   if (own.length && own.every((m) => m.text !== undefined)) return messagesHtml([...own].reverse(), { open: 3 });
   if (!loaded) {
-    const entry = { loading: true };
+    const entry = {};
     state.convThreads.set(c.anchor, entry);
-    api('GET', `/api/thread?ref=${encodeURIComponent(c.anchor)}${scopeQs('&')}`)
-      .then((messages) => Object.assign(entry, { loading: false, messages }))
-      .catch((err) => Object.assign(entry, { loading: false, error: err.message }))
-      .finally(() => {
-        const d = [...$('detail').querySelectorAll('details.conv')].find((x) => x.dataset.anchor === c.anchor);
-        if (d?.open) d.querySelector('.conv-body').innerHTML = convBodyHtml(c);
-      });
+    loadThread(entry, c.anchor, () => {
+      const d = [...$('detail').querySelectorAll('details.conv')].find((x) => x.dataset.anchor === c.anchor);
+      if (d?.open) setHtml(d.querySelector('.conv-body'), convBodyHtml(c));
+    });
     return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
   }
-  if (loaded.loading) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
-  if (loaded.error) return `<div class="notice warn"><span class="grow">Couldn’t load it: ${esc(loaded.error)}</span></div>`;
+  if (loaded.loading && !loaded.messages) return '<div class="thread-loading">Loading the conversation from your mailbox…</div>';
+  if (!loaded.messages) return `<div class="notice warn"><span class="grow">Couldn’t load it: ${esc(loaded.error)}</span></div>`;
   return messagesHtml([...loaded.messages].reverse(), { open: 3 });
 }
 
@@ -2567,7 +2670,7 @@ $('detail').addEventListener('click', (e) => {
   const qrCancel = e.target.closest('[data-qr-cancel]');
   if (qrCancel) return act(() => api('POST', `/api/quick-replies/${encodeURIComponent(qrCancel.dataset.qrCancel)}/cancel`), 'Stopped');
   if (e.target.closest('[data-qr-revise]')) return reviseDraft(current());
-  if (e.target.closest('[data-qr-terminal]')) return copyResumeCommand(current());
+  if (e.target.closest('[data-qr-terminal]')) { const q = current()?.quickReply; return q && copyResumeCommand(q.cwd, q.session); }
   const mode = e.target.closest('[data-mode]')?.dataset.mode;
   if (mode) { state.previewMode = mode; render(true); return; }
   if (e.target.closest('#cancelEdit')) { state.editing = false; render(true); return; }
@@ -2594,11 +2697,12 @@ $('detail').addEventListener('toggle', (e) => {
   if (!d.open) return void state.openConvs.delete(anchor);
   state.openConvs.add(anchor);
   const c = personFor(state.person, { text: true }).data?.conversations.find((x) => x.anchor === anchor);
-  if (c) d.querySelector('.conv-body').innerHTML = convBodyHtml(c);
+  if (c) setHtml(d.querySelector('.conv-body'), convBodyHtml(c));
 }, true);
 
 $('detail').addEventListener('change', (e) => {
   if (e.target.matches('[data-qr-preset]')) return void store('mailordomo.qrPreset', e.target.value);
+  if (e.target.matches('[data-work-status]')) return void setWork(e.target.value);
   if (e.target.matches('[data-signature]') && current()) return void setSignature(current(), e.target.value);
   if (e.target.matches('[data-move-to]') && state.move) { state.move.to = e.target.value; state.move.error = ''; return renderMoveForm(); }
   if (e.target.matches('[data-move-sender]') && state.move) { state.move.sender = e.target.checked; return renderMoveForm(); }
@@ -2663,6 +2767,7 @@ $('checkBtn').addEventListener('click', async () => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('sessPop').hidden) { e.preventDefault(); return closeSessions(); }
   if (state.editing) {
     if (e.key === 'Escape') { state.editing = false; render(true); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveEdit(); }

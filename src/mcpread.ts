@@ -65,8 +65,8 @@ const TOOLS: Tool[] = [
   },
 ];
 
-/** Fields that are noise for writing a reply (IMAP flags, internal ids, HTML bodies). */
-const DROP = new Set(['html', 'seen', 'flagged', 'uid', 'folder', 'part', 'inline', 'events', 'triage', 'alsoIn', 'indexComplete']);
+/** Fields that are noise for writing a reply (IMAP flags, internal ids, HTML bodies, other sessions' directories). */
+const DROP = new Set(['html', 'seen', 'flagged', 'uid', 'folder', 'part', 'inline', 'events', 'triage', 'alsoIn', 'indexComplete', 'work']);
 const compact = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(compact);
   if (value && typeof value === 'object') {

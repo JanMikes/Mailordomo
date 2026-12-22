@@ -190,6 +190,8 @@ inbox?"*. The skill drafts and shows you the ids and review links. It approves n
   **Copy for Claude** (C) turns one into a prompt; **Quick reply** (Q) has Claude write a short reply
   from your note right there (the draft appears in Drafts; "Tell Claude…" on the draft changes it);
   **Mark as done** (D) archives it.
+- **In progress**: Claude marks the messages it works on (you can too). A small terminal icon shows which Claude
+  Code sessions worked on one, with the directory and the command to resume them.
 - **Follow-ups** shows what's due or answered; you get a notification when one is due.
 
 CLI reference: `mailordomo help`.

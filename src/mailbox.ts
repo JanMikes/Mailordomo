@@ -927,6 +927,8 @@ export function getAttachment(ref: string, index: number): Promise<Attachment & 
 }
 
 export interface ThreadMessage extends MessageSummary {
+  /** Only from getCachedThread: the text isn't on this Mac yet. */
+  pending?: true;
   inReplyTo?: string;
   references: string[];
   /** Only the new part of the message; quoted history is removed. */
@@ -1341,9 +1343,10 @@ async function loadBodies(chosen: IndexLocated[], { partial = false, maxFetch = 
  * through Message-ID links or the same subject; anyone else's only when the thread references them
  * (so replies of other recipients of a mass mailing, which all reference it, stay out). Bodies come
  * from the message cache; missing ones are read over IMAP. Undefined when the index can't answer (the
- * ref isn't indexed, or a UID turned out stale): the caller falls back to IMAP.
+ * ref isn't indexed, or a UID turned out stale): the caller falls back to IMAP. `cachedOnly`: nothing is read
+ * over IMAP; messages without a cached body are `pending`.
  */
-async function indexThread(ref: string, limit: number): Promise<ThreadMessage[] | undefined> {
+async function indexThread(ref: string, limit: number, { cachedOnly = false } = {}): Promise<ThreadMessage[] | undefined> {
   const readable = readableMailboxes().map((m) => m.id);
   const target = locateInIndex(ref, readable);
   if (!target) return undefined;
@@ -1377,13 +1380,14 @@ async function indexThread(ref: string, limit: number): Promise<ThreadMessage[] 
   }
   const chosen = [...thread.values()].sort((a, b) => (a.entry.date ?? '').localeCompare(b.entry.date ?? '')).slice(-limit);
 
-  const { bodies, stale, unreachable } = await loadBodies(chosen);
+  const { bodies, stale, unreachable } = await loadBodies(chosen, cachedOnly ? { partial: true, maxFetch: 0 } : {});
   // A mailbox that can't be reached: let the IMAP lookup (which skips it) answer instead.
   if (stale || unreachable) return undefined;
   return chosen.map((l) => {
     const e = l.entry;
-    const body = bodies.get(l)!;
+    const body: Body = bodies.get(l) ?? { text: '' };
     return {
+      ...(bodies.has(l) ? {} : { pending: true as const }),
       ref: refFor(l.mailbox, l.folder.path, e.uid),
       mailbox: l.mailbox,
       folder: l.folder.path,
@@ -1425,6 +1429,13 @@ export async function getThread(ref: string, limit = 30, opts: { source?: 'imap'
   }
   return imapThread(ref, limit);
 }
+
+/**
+ * The conversation as far as it's on this Mac: the index as it is and cached bodies, no sync, no IMAP. A
+ * message never changes, so this can be shown at once; whether there's a newer one only getThread knows.
+ * [] when the index doesn't have the message.
+ */
+export const getCachedThread = async (ref: string, limit = 30): Promise<ThreadMessage[]> => (await indexThread(ref, limit, { cachedOnly: true })) ?? [];
 
 /**
  * Several threads at once (the batch `mailordomo threads`): one index sync up front, then each from the

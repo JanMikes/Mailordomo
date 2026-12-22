@@ -1,6 +1,8 @@
 // Pure helpers of the CLI (bin/mailordomo.ts): which profile a command runs in, and the argv of
 // `secret set`. No side effects at import and no src/config.ts (that loads the home and asks the
 // Keychain), so tests can import them.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { KEYCHAIN_SERVICE } from './configload.ts';
 
@@ -24,6 +26,39 @@ export interface ResolveInput {
   /** config.json `cliAliases` (plus every profile's `aliases`), as GET /api/profiles returns them. */
   cliAliases?: Record<string, string>;
   profiles?: ProfileRepos[];
+}
+
+/**
+ * The Claude Code session this command runs in (its CLAUDE_CODE_SESSION_ID), with the directory to resume
+ * it from: where the session was started, which is what `claude --resume` goes by, not the shell's current
+ * one. It's read from the start of the session's transcript; without one, the current directory.
+ */
+export function claudeSession(env: NodeJS.ProcessEnv, cwd: string): { id: string; cwd: string } | undefined {
+  const id = env.CLAUDE_CODE_SESSION_ID;
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+  const projects = path.join(env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude'), 'projects');
+  try {
+    for (const dir of fs.readdirSync(projects)) {
+      const file = path.join(projects, dir, `${id}.jsonl`);
+      if (!fs.existsSync(file)) continue;
+      const fd = fs.openSync(file, 'r');
+      const head = Buffer.alloc(256 * 1024);
+      const n = fs.readSync(fd, head, 0, head.length, 0);
+      fs.closeSync(fd);
+      for (const line of head.toString('utf8', 0, n).split('\n')) {
+        let start: unknown;
+        try {
+          start = (JSON.parse(line) as { cwd?: unknown }).cwd;
+        } catch {
+          continue; // cut off at the end of what was read
+        }
+        if (typeof start === 'string' && start) return { id, cwd: start };
+      }
+    }
+  } catch {
+    // no transcripts here
+  }
+  return { id, cwd };
 }
 
 /** The command name without a script extension: `/x/bin/mailordomo.ts` → `mailordomo`. */

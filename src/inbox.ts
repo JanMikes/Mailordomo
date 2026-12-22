@@ -16,6 +16,7 @@ import { answeredBy, bareAddresses } from './duplicates.ts';
 import { personOf } from './people.ts';
 import type { Mail, Store } from './store.ts';
 import type { TriageView } from './triage.ts';
+import type { WorkView } from './work.ts';
 
 export type InboxState = 'needs-reply' | 'drafted' | 'answered' | 'automated' | 'done' | 'own' | 'earlier';
 
@@ -31,6 +32,8 @@ export interface InboxItem extends ScannedMessage {
   earlier: string[];
   /** Open follow-ups of this conversation (e.g. this is the answer the owner was waiting for). */
   followUps: { id: number; kind: string; what: string; state: string }[];
+  /** Who works on it (work.ts): a status and the Claude sessions. Not part of `state`: it still needs a reply. */
+  work?: WorkView;
   /** The newest messages of the same person's other conversations in the inbox (Message-IDs; not automated ones). */
   samePerson: string[];
   /** Priority from triage (triage.ts), or where triaging it stands. */
@@ -166,6 +169,8 @@ export class InboxWatcher {
   onScan?: (messages: (ScannedMessage & { snippet?: string })[]) => void;
   /** Open follow-ups a message belongs to, shown on the item. */
   followUpsFor?: (m: ScannedMessage) => InboxItem['followUps'];
+  /** The work status and sessions of a message's conversation. */
+  workFor?: (m: ScannedMessage) => WorkView | undefined;
   /** Triage's verdict or status for an item. */
   triageFor?: (i: Omit<InboxItem, 'samePerson' | 'triage'>) => TriageView | undefined;
   /** The profile of a message (set by the server: profiles.ts › Router). */
@@ -453,7 +458,7 @@ export class InboxWatcher {
       const replies = mails.filter((r) => !!m.messageId && sameProfile(r, m) && answeredBy(r).includes(m.messageId)).map((r) => ({ id: r.id, status: r.status }));
       const latest = m.messageId ? newest.get(m.messageId) : undefined;
       const earlier = messages.filter((o) => o !== m && o.messageId && newest.get(o.messageId) === m).map((o) => o.ref);
-      const base = { ...m, profile: profileOf(m), snippet: (m.messageId && this.snippets.get(m.messageId)) ?? '', replies, earlier, followUps: this.followUpsFor?.(m) ?? [] };
+      const base = { ...m, profile: profileOf(m), snippet: (m.messageId && this.snippets.get(m.messageId)) ?? '', replies, earlier, followUps: this.followUpsFor?.(m) ?? [], work: this.workFor?.(m) };
       if (m.from && own.has(bareOf(m.from)) && !m.author) return { ...base, state: 'own', reason: 'from you' };
       // Only the newest message of a conversation needs an answer; replying to it covers the rest.
       if (latest && latest !== m) return { ...base, state: 'earlier', reason: `newer message in this conversation: ${latest.ref}` };

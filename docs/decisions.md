@@ -774,3 +774,24 @@ and confirm twice. That changes non-negotiable #1, so it's narrow and off by def
   notification. It never stores its own copy automatically (the server may still file it); the owner's
   "Save to Sent" looks once more and stores the copy only if it's still missing. `skipped` now only marks
   mails sent before this check existed.
+
+## 2026-12-22 — Work status and links to Claude sessions
+
+The owner runs several Claude Code sessions on their mail and lost track of which one had what.
+
+- **A marker, not a state.** `in-progress` / `waiting` / `done` live in their own file next to the inbox
+  states and mail statuses. As a mail status they would touch the approval flow; as an inbox state a claimed
+  message would drop out of "needs reply", triage and the counts.
+- **Sessions link themselves.** The CLI sends the session id and directory with every change, so a draft leads back to its
+  session even when Claude forgot the status. Only the status needs the skill.
+- **Statuses end by themselves** where Mailordomo knows (sent, no reply needed, archived, left the inbox).
+  A crashed session's "In progress" otherwise stays, with its age shown: guessing from a timeout would be
+  wrong for a session waiting overnight. The owner can clear it.
+- **Another session's work is a warning, not a lock.** The owner may want two on one mail.
+
+## 2026-12-22 — Show the conversation from this Mac first
+
+Bodies were already cached, but opening a conversation waited for the index sync before it (seconds), and the
+page dropped its copy after 10 minutes. The UI now shows the cached conversation at once and lets the synced
+answer replace it. Not in localStorage: that would be a second copy of private mail that pruning and
+`cache --clear` never reach. The CLI keeps the synced read, because a reply must see the newest message.

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { execFile, spawnSync } from 'node:child_process';
-import { invokedName, resolveProfile, secretSetArgv, type ProfileSource } from '../src/cliprofile.ts';
+import { claudeSession, invokedName, resolveProfile, secretSetArgv, type ProfileSource } from '../src/cliprofile.ts';
 import { KEYCHAIN_SERVICE, resolveHome } from '../src/configload.ts';
 
 const BASE = (process.env.MAILORDOMO_URL || 'http://localhost:4580').replace(/\/$/, '');
@@ -179,6 +179,15 @@ profile's repos. Without one, reads show every profile (each line says which) an
                               [--resolved-by <mail id>|none]
   mailordomo followup cancel F3 | reopen F3
 
+  mailordomo work start|waiting|done|clear <ref|Message-ID|mail id>... [--note <text>]
+                                       mark what this Claude session works on, so the user sees it in
+                                       the UI and finds the session again. start: "In progress";
+                                       waiting: "Waiting for you" (say for what in --note); done;
+                                       clear: no status. Only a marker: nothing is sent or moved.
+                                       Sending the reply marks it done by itself
+  mailordomo work [--all]                what's in progress or waiting, by which session (--all: also
+                                       finished, last 90 days)
+
   mailordomo status                      queue state, counts, mailboxes, counts per profile
   mailordomo check [--mailbox <id>]      verify SMTP + IMAP logins (sends nothing)
   mailordomo backup                      back up the home folder now (as the daily backup does:
@@ -215,8 +224,19 @@ interface SendCheck {
   undoSeconds: number;
 }
 
+/** Who works on a message or mail (src/work.ts). */
+interface WorkView {
+  id: number;
+  status?: 'in-progress' | 'waiting' | 'done';
+  since?: string;
+  by?: string;
+  note?: string;
+  sessions: { id: string; cwd: string; startedAt: string; lastAt: string }[];
+}
+
 interface Mail {
   id: number;
+  work?: WorkView;
   status: string;
   /** Other mails answering the same message or going to the same people recently (possible duplicates). */
   overlaps?: { id: number; status: string; subject: string; at: string; why: 'same-message' | 'same-recipient'; shared: string[] }[];
@@ -285,6 +305,7 @@ interface MessageSummary {
   /** A form mail's real author (From is one of the owner's app mailboxes). */
   author?: string;
   profile?: string;
+  work?: WorkView;
 }
 
 interface Message extends MessageSummary {
@@ -354,12 +375,16 @@ const { values: opts, positionals } = parseArgs({
 
 class CliError extends Error {}
 
+/** Sent with every change, so the owner finds the session that made it. */
+const session = claudeSession(process.env, process.cwd());
+const sessionHeaders: Record<string, string> = session ? { 'x-mailer-session': session.id, 'x-mailer-session-cwd': encodeURIComponent(session.cwd) } : {};
+
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       method,
-      headers: { 'content-type': 'application/json', 'x-mailer-source': `cli ${process.cwd()}` },
+      headers: { 'content-type': 'application/json', 'x-mailer-source': `cli ${process.cwd()}`, ...(method === 'GET' ? {} : sessionHeaders) },
       body: body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(body),
     });
   } catch (err) {
@@ -585,6 +610,8 @@ const bare = (formatted: string) => formatted.match(/<([^>]+)>$/)?.[1] ?? format
 function printMail(m: Mail, { history = true } = {}) {
   const rows: [string, string | undefined][] = [
     ['Status', m.status],
+    ['Work', (history && workText(m.work)) || undefined],
+    ['Claude', (history && m.work?.sessions.map((s) => `session ${s.id} in ${s.cwd} (${when(s.lastAt)})`).join('\n                ')) || undefined],
     ['Profile', m.profile],
     ['Signature', m.signature === undefined ? undefined : (m.signature ?? 'none')],
     ['Tag', m.tag],
@@ -629,9 +656,21 @@ const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('sv-SE', { da
 
 const repliesTag = (m: MessageSummary) => (m.replies.length ? `  [${m.replies.map((r) => `#${r.id} ${r.status}`).join(', ')}]` : '');
 
+const WORK_LABEL = { 'in-progress': 'in progress', waiting: 'waiting for the user', done: 'done' } as const;
+
+/** "in progress by another session (/repo, since 2026-10-12 14:00)": who works on it, for Claude to keep off. */
+function workText(w: WorkView | undefined): string {
+  if (!w?.status) return '';
+  const by = w.sessions.find((s) => s.id === w.by);
+  const who = by && by.id === session?.id ? ' by this session' : by ? ` by another session (${by.cwd})` : '';
+  return `${WORK_LABEL[w.status]}${who} since ${when(w.since)}${w.note ? `: ${w.note}` : ''}`;
+}
+/** Only what's going on now; "done" would be noise in a list. */
+const workTag = (w: WorkView | undefined) => (w?.status && w.status !== 'done' ? `  [${workText(w)}]` : '');
+
 function messageLine(m: MessageSummary) {
   const flags = `${m.seen ? ' ' : '●'}${m.answered ? '↩' : ' '}${m.attachments.some((a) => !a.inline) ? '📎' : '  '}`;
-  return `${profileTag(m.profile)}${m.ref.padEnd(14)} ${when(m.date)}  ${flags} ${m.from ?? '?'}${m.author ? ` for ${m.author}` : ''}  |  ${m.subject}${repliesTag(m)}`;
+  return `${profileTag(m.profile)}${m.ref.padEnd(14)} ${when(m.date)}  ${flags} ${m.from ?? '?'}${m.author ? ` for ${m.author}` : ''}  |  ${m.subject}${repliesTag(m)}${workTag(m.work)}`;
 }
 
 interface InboxItem extends MessageSummary {
@@ -728,6 +767,7 @@ function printMessage(m: Message) {
     ['Message-ID', m.messageId],
     ['Flags', [m.seen ? 'read' : 'unread', m.answered && 'answered', m.flagged && 'flagged'].filter(Boolean).join(', ')],
     ['Attachments', m.attachments.map((a) => `${a.filename} (${a.type}${a.size ? `, ${size(a.size)}` : ''}${a.inline ? ', inline' : ''})`).join('; ') || undefined],
+    ['Work', workText(m.work) || undefined],
     ['Our replies', m.replies.map((r) => `#${r.id} (${r.status})`).join(', ') || undefined],
   ];
   console.log(`${profileTag(m.profile)}${m.ref}`);
@@ -992,6 +1032,8 @@ async function main() {
           console.log(`   ${m.subject}\n`);
           console.log(`${m.text.replace(/^/gm, '   ')}\n`);
         }
+        const busy = thread.findLast((m) => m.work?.status && m.work.status !== 'done')?.work;
+        if (busy) console.log(`This conversation is ${workText(busy)}.`);
         console.log(`${thread.length} message(s), oldest first. Reply to the last one: mailordomo reply ${thread.at(-1)?.ref ?? '<ref>'} --body -`);
       });
     }
@@ -1014,7 +1056,7 @@ async function main() {
           .map((m) => `── ${m.ref} · ${when(m.date)} · ${m.from ?? '?'}${m.cc.length ? ` (cc ${m.cc.join(', ')})` : ''}${repliesTag(m)}\n   ${m.subject}\n\n${m.text.replace(/^/gm, '   ')}\n`)
           .join('\n');
         fs.writeFileSync(file, `${text}\n${t.messages.length} message(s), oldest first. Reply: mailordomo reply "${t.messageId ?? last?.ref ?? t.ref}" --body -\n`);
-        const drafted = t.state === 'drafted' ? '  [drafted]' : '';
+        const drafted = `${t.state === 'drafted' ? '  [drafted]' : ''}${workTag(t.messages.findLast((m) => m.work?.status)?.work)}`;
         const same = page.threads.filter((o) => o !== t && o.person && o.person === t.person).length;
         const person = same ? `\n     same person as ${same} other conversation${same === 1 ? '' : 's'} here: answer together (--covers), see mailordomo person ${t.person}` : '';
         console.log(`${String(n).padStart(3)}. ${profileTag(t.messages.at(-1)?.profile)}${t.author ? `${t.author} (form)` : (t.from ?? '?')}  |  ${t.subject ?? ''}${drafted}\n     ${t.messages.length} msg · reply to ${t.messageId ?? t.ref}${person}\n     ${file}`);
@@ -1301,6 +1343,42 @@ async function main() {
         default:
           throw new CliError('Usage: mailordomo followup add|show|done|snooze|update|cancel|reopen …  (list: mailordomo followups)');
       }
+    }
+
+    case 'work': {
+      const [sub, ...targets] = args;
+      if (!sub || sub === 'list') {
+        const query = await scopeQuery();
+        if (opts.all) query.set('all', '1');
+        const list = await api<(WorkView & { subject: string; from?: string; profile?: string; messageIds: string[]; mails: { id: number; status: string }[]; updatedAt: string })[]>('GET', `/api/work?${query}`);
+        return out(list, () => {
+          if (!list.length) return console.log(opts.all ? 'Nothing tracked yet.' : 'Nothing in progress.');
+          for (const w of list) {
+            console.log(`${profileTag(w.profile)}${w.subject || '(no subject)'}${w.from ? `  ·  ${w.from}` : ''}${w.mails.length ? `  [${w.mails.map((m) => `#${m.id} ${m.status}`).join(', ')}]` : ''}  — ${workText(w) || 'no status'}`);
+            if (w.messageIds[0]) console.log(`    ${w.messageIds[0]}`);
+            for (const s of w.sessions) console.log(`    session ${s.id} in ${s.cwd} (last ${when(s.lastAt)})`);
+          }
+        });
+      }
+      const status = { start: 'in-progress', waiting: 'waiting', done: 'done', clear: null }[sub];
+      if (status === undefined || !targets.length) throw new CliError('Usage: mailordomo work start|waiting|done|clear <ref|Message-ID|mail id>... [--note <text>]   (list: mailordomo work [--all])');
+      const { profile } = await currentProfile();
+      const results: unknown[] = [];
+      for (const raw of targets) {
+        try {
+          const target = /^#?\d+$/.test(raw) ? { mailId: parseId(raw) } : { ref: raw };
+          const r = await api<{ subject: string; work: WorkView; other?: WorkView['sessions'][number] }>('POST', '/api/work', { ...target, status, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(profile ? { profile } : {}) });
+          results.push(r);
+          if (opts.json) continue;
+          console.log(`${status ? `Marked ${WORK_LABEL[status as keyof typeof WORK_LABEL]}` : 'Status cleared'}: ${r.subject || raw}`);
+          if (r.other) console.log(`  ⚠ Another Claude session had it in progress (${r.other.id} in ${r.other.cwd}, last active ${when(r.other.lastAt)}). Tell the user before you go on.`);
+        } catch (err) {
+          process.exitCode = 1;
+          console.error(`FAILED ${raw}: ${(err as Error).message}`);
+        }
+      }
+      if (opts.json) console.log(JSON.stringify(results, null, 2));
+      return;
     }
 
     case 'status': {

@@ -63,6 +63,7 @@ src/classify.ts   one mail → verdict via a locked-down `claude -p` (no tools, 
 src/quickreply.ts "Quick reply": Claude reads (read-only) and writes a reply's text from the owner's note, the server makes the draft; sessions, "Tell Claude…"
 src/mcpread.ts    the quick reply's read-only mail tools: an MCP server (stdio) with GET-only, profile-scoped thread/person/read/inbox/followups
 src/followups.ts  follow-ups (promise / expect) on a mail or thread: due dates, reply detection, reminders
+src/work.ts       who works on what: a status (in progress / waiting / done) and the Claude sessions, per conversation or mail
 src/people.ts     one person's history across mailboxes (from the index), notes (<data>/people.json), cache warming
 src/duplicates.ts the duplicate check: same message (all profiles), same recipient within 14 days (per profile)
 src/queue.ts      single in-process sender: approval order, random delay, retries, pausing (global / per mailbox)

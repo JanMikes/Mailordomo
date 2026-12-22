@@ -268,8 +268,9 @@ Reading mail goes the same way: `mailordomo inbox|read|thread|attachments` → H
 - Each item has `samePerson`: the newest messages of the same person's other conversations in the inbox
   (not automated ones), shown as "+N from them". `/api/threads` puts one person's conversations next to
   each other.
-- The UI tab shows the conversation via `/api/thread` (local index + message cache, see below; cached for 10 min in the
-  page). "Copy for Claude" builds a prompt with the Message-ID and the owner's notes, "Quick reply" (Q)
+- The UI tab shows the conversation via `/api/thread` (local index + message cache, see below; looked at
+  again after 10 min in the page). It asks twice: `cached=1` answers at once with what's on this Mac, the
+  normal request syncs first and replaces it; known messages never leave the screen meanwhile. "Copy for Claude" builds a prompt with the Message-ID and the owner's notes, "Quick reply" (Q)
   has Claude write the reply from those notes (see Quick reply), and "Open in Mail" is a
   `message://<Message-ID>` link.
 - "Mark as done" (D) archives: `InboxWatcher.archive` moves the message and the older inbox messages
@@ -457,6 +458,26 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   In-Reply-To/References) or have the same base subject. Referenced messages from others are
   then looked up by Message-ID. Each message's text is shown without its quoted history.
 
+## Work: who works on what (`src/work.ts`)
+
+- A **status** (`in-progress`, `waiting` for the owner, `done`) and the **Claude Code sessions** that worked on
+  a conversation or mail. It's a marker beside the mail's status and the inbox state: a message in progress
+  still "needs reply", and "done" here hides, archives, approves and sends nothing.
+- One record per conversation (Message-IDs worked on or sent) or new mail (`mailIds`), per profile. A message
+  finds its record by its own id, else by its In-Reply-To/References among the ids the record holds. "Done"
+  counts only for the messages it was set for: their next answer shows the sessions, but no status.
+- The CLI sends `X-Mailer-Session` and `X-Mailer-Session-Cwd` (URI-encoded) with every change, from
+  `CLAUDE_CODE_SESSION_ID`. The directory is where the session started (from its transcript), because
+  `claude --resume` looks there. Creating, editing or sending a draft links the session without touching the
+  status; quick replies link theirs. The server accepts only a UUID and an absolute path without control characters:
+  the UI turns them into a shell command.
+- Ends by itself: the mail is sent, "No reply needed", "Mark as done", or the message left the inbox (checked
+  only after a poll that read every mailbox, and not while a mail for it waits). Records are kept 90 days
+  after their last change.
+- UI: a badge and a terminal icon in the lists; the icon opens the sessions with directory, id and "Copy
+  resume command". The owner sets or clears the status in the detail. The Inbox chip "In progress" lists both
+  active statuses.
+
 ## Header index and message cache (`src/mailindex.ts`, `src/msgcache.ts`)
 
 - **Index:** per mailbox, per conversation folder (all but Junk/Drafts/Trash/All/Flagged): every
@@ -473,6 +494,9 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   `?source=imap`) the IMAP search (`imapThread`). Participants' messages join by Message-ID links or the
   same base subject; anyone else's only if the thread references its Message-ID. Copies in several
   mailboxes count once (the target's mailbox first).
+- **Cached only** (`getCachedThread`, `?cached=1`, for the UI's first paint): the same from the index as it is,
+  no sync and no IMAP; a message whose body isn't stored is `pending`, an unindexed one gives `[]`. Never for
+  replying: the CLI and quick replies use the synced one.
 - **Bodies:** `msgcache.ts` stores the MIME structure and the decoded text/html parts by Message-ID +
   fingerprint (envelope date | sender | subject) in `data/cache/messages/<sha1>.json`. Rendering
   (`bodyText`/`bodyHtml`) reads parts through a source: `cachedParts` (cache only) or `liveParts`
@@ -544,6 +568,7 @@ All under the data folder (`<data>`, default `<home>/data`):
 - `data/attachments/000042/<id>`: the mail's attached files (see Attachments).
 - `data/audit.jsonl`: an append-only global log, one line per event.
 - `data/followups/000003.json`: a follow-up with its history (see Follow-ups).
+- `data/work.json`: work statuses and Claude sessions (see Work).
 - `data/people.json`: the owner's notes about people (see People).
 - `data/queue.json`: pause state, global and per mailbox (`mailboxes: {support: {pauseReason}}`).
 - `data/routing.json`: profile overrides per Message-ID and remembered senders (see Profiles).
@@ -638,7 +663,7 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | GET    | `/api/folders?mailbox=`        | `{folders, errors}`: IMAP folders with counts, each with its `mailbox`    |
 | GET    | `/api/inbox?mailbox&folder&limit&unread=1&q&from&since` | `{messages, errors}`: newest messages (all mailboxes merged), each with `replies` |
 | GET    | `/api/message?ref=`            | one message: headers, text, HTML, attachments                             |
-| GET    | `/api/thread?ref=[&source=imap]` | the conversation, oldest first, quoted history removed (index + cache; `source=imap`: live search) |
+| GET    | `/api/thread?ref=[&source=imap\|&cached=1]` | the conversation, oldest first, quoted history removed (index + cache; `source=imap`: live search; `cached=1`: at once, no sync, texts not stored are `pending`) |
 | POST   | `/api/threads`                 | `{needsReply: true, mailbox?, limit ≤ 50, offset}` or `{refs}`: many conversations, one sync first; `total`, `next`, `syncedAt`, `threads`, `skipped` (same conversation), `errors` |
 | GET    | `/api/cache`                   | message cache size, header index per mailbox (messages, folders, complete, syncedAt), `history` (bodies still to download per mailbox) |
 | GET    | `/api/person?address=\|ref=[&messages=1][&text=1][&fresh=1]` | everything about one person (see People); `fresh=1` syncs a stale index first |
@@ -655,6 +680,8 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | POST   | `/api/quick-replies/:id/cancel` | stop a running one                                                       |
 | POST   | `/api/mails/:id/quick-reply`   | `{instruction, preset?}`: Claude changes this reply draft (202)            |
 
+| GET    | `/api/work?all=1`              | what's in progress or waiting (`all`: every record), with `sessions`, `mails` |
+| POST   | `/api/work`                    | `{ref \| mailId, status, note?, profile?}`: `in-progress`, `waiting`, `done` or null (a marker only); `other`: another session that had it |
 | GET    | `/api/followups?status=&mailId=` | follow-ups (default open + draft; `status=all`), with `state`, `mail`, `resolvingMail` |
 | GET    | `/api/followups/:id`           | one, with its history                                                     |
 | POST   | `/api/followups`               | `{kind, what, due, note?, mailId \| ref}`: on a Mailordomo mail (draft until sent) or a message |
