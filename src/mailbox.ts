@@ -9,6 +9,7 @@ import type { FetchMessageObject, ImapFlow, MessageAddressObject, MessageStructu
 import { config, ownAddresses, primaryMailbox, readableMailboxes, type MailboxConfig } from './config.ts';
 import { mailIndex, type FolderIndex, type IndexEntry, type Located as IndexLocated } from './mailindex.ts';
 import { fingerprintOf, messageCache, type CacheEntry } from './msgcache.ts';
+import { fetchMessage, fetchMessages } from './envelope.ts';
 import { OAuthError } from './oauth.ts';
 import { findSentFolder, imapClient } from './transport.ts';
 
@@ -770,7 +771,7 @@ export async function listMessages(opts: ListOptions = {}): Promise<{ messages: 
       const uids = found.sort((a, b) => b - a).slice(0, limit);
       if (!uids.length) return [];
       const messages: MessageSummary[] = [];
-      for await (const m of client.fetch(uids, { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: ['message-id'] }, { uid: true })) {
+      for (const m of await fetchMessages(client, uids, { flags: true, bodyStructure: true, internalDate: true, headers: ['message-id'] })) {
         messages.push(summarize(mb, folder, m));
       }
       return messages.sort((a, b) => b.uid - a.uid);
@@ -886,7 +887,7 @@ async function locateIn(clients: Map<MailboxConfig, ImapFlow>, ref: string): Pro
 
 async function readMessage(mailbox: MailboxConfig, client: ImapFlow, folder: string, uid: number): Promise<Message> {
   return inFolder(client, folder, async () => {
-    const m = await client.fetchOne(String(uid), { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: [...THREAD_HEADERS, ...DELIVERY_HEADERS] }, { uid: true });
+    const m = await fetchMessage(client, uid, { flags: true, bodyStructure: true, internalDate: true, headers: [...THREAD_HEADERS, ...DELIVERY_HEADERS] });
     if (!m) throw new MailboxError(`No message ${refFor(mailbox, folder, uid)} (it may have been moved or deleted; use its Message-ID)`);
     const summary = summarize(mailbox, folder, m);
     const parts = findParts(m.bodyStructure);
@@ -979,7 +980,7 @@ function imapThread(ref: string, limit: number): Promise<ThreadMessage[]> {
     const fetchSummaries = async (mb: MailboxConfig, folder: string, uids: number[]) => {
       const found: Candidate[] = [];
       if (!uids.length) return found;
-      for await (const m of clients.get(mb)!.fetch(uids, { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: THREAD_HEADERS }, { uid: true })) {
+      for (const m of await fetchMessages(clients.get(mb)!, uids, { flags: true, bodyStructure: true, internalDate: true, headers: THREAD_HEADERS })) {
         found.push({ mailbox: mb, folder, m, summary: summarize(mb, folder, m), inReplyTo: messageIds(headerValue(m.headers, 'in-reply-to'))[0], references: messageIds(headerValue(m.headers, 'references')) });
       }
       return found;
@@ -1137,9 +1138,9 @@ function indexEntryOf(m: FetchMessageObject): IndexEntry {
  * Brings a mailbox's index up to date over an open connection: per conversation folder, one UID
  * SEARCH ALL (cheap; done every time, because Seznam's UIDNEXT is per account and says nothing about
  * a folder), vanished UIDs dropped, new ones fetched newest first in chunks until `deadline`. A folder
- * whose UIDVALIDITY changed starts over. Returns what changed.
+ * whose UIDVALIDITY changed starts over. (Exported for the tests.)
  */
-async function syncIndex(mailbox: MailboxConfig, client: ImapFlow, deadline: number) {
+export async function syncIndex(mailbox: MailboxConfig, client: ImapFlow, deadline: number) {
   const started = Date.now();
   const boxes = (await client.list({ statusQuery: { uidValidity: true } })).filter((b) => !b.flags?.has('\\Noselect') && !SKIP_SPECIAL.has(b.specialUse ?? ''));
   let fetched = 0;
@@ -1171,29 +1172,39 @@ async function syncIndex(mailbox: MailboxConfig, client: ImapFlow, deadline: num
         }
         const missing = uids.filter((u) => !folder.entries[u]).sort((a, z) => z - a);
         let done = 0;
+        let savedComplete = old?.complete;
         while (done < missing.length && Date.now() <= deadline) {
           const chunk = missing.slice(done, done + INDEX_CHUNK);
-          for await (const m of client.fetch(chunk, { uid: true, envelope: true, flags: true, internalDate: true, headers: INDEX_HEADERS }, { uid: true })) {
+          let got = 0;
+          for (const m of await fetchMessages(client, chunk, { flags: true, internalDate: true, headers: INDEX_HEADERS })) {
             folder.entries[m.uid] = indexEntryOf(m);
+            got++;
           }
           done += chunk.length;
-          fetched += chunk.length;
           folder.complete = done >= missing.length;
+          // A UID the server lists but won't hand out is asked for again next time, without rewriting the
+          // index for it (every save makes the views derived from it start over).
+          if (!got) continue;
+          fetched += got;
           // Progress is kept even if the next chunk runs out of time.
           mailIndex.saveFolder(mailbox.id, folder);
+          savedComplete = folder.complete;
           changed = false;
         }
         folder.complete = done >= missing.length;
-        if (changed || old?.complete !== folder.complete) mailIndex.saveFolder(mailbox.id, folder);
+        if (changed || savedComplete !== folder.complete) mailIndex.saveFolder(mailbox.id, folder);
         // Entries indexed before Reply-To or the delivery headers were kept get them now, with the time
         // left. They're complete without them (threads don't need them), so this never holds up a lookup;
         // until then scope.ts doesn't memoize a profile routed from such an entry.
         const upgrade = uids.filter((u) => folder.entries[u] && (folder.entries[u].replyTo === undefined || folder.entries[u].deliveredTo === undefined)).sort((a, z) => z - a);
         for (let i = 0; i < upgrade.length && Date.now() <= deadline; i += INDEX_CHUNK) {
-          for await (const m of client.fetch(upgrade.slice(i, i + INDEX_CHUNK), { uid: true, envelope: true, flags: true, internalDate: true, headers: INDEX_HEADERS }, { uid: true })) {
+          let got = 0;
+          for (const m of await fetchMessages(client, upgrade.slice(i, i + INDEX_CHUNK), { flags: true, internalDate: true, headers: INDEX_HEADERS })) {
             folder.entries[m.uid] = indexEntryOf(m);
+            got++;
           }
-          fetched += Math.min(INDEX_CHUNK, upgrade.length - i);
+          if (!got) continue;
+          fetched += got;
           mailIndex.saveFolder(mailbox.id, folder);
         }
         return folder.complete;
@@ -1308,7 +1319,7 @@ async function loadBodies(chosen: IndexLocated[], { partial = false, maxFetch = 
         await withImap(mb, async (client) => {
           for (const l of fetching.filter((x) => x.mailbox === mb.id)) {
             await inFolder(client, l.folder.path, async () => {
-              const m = await client.fetchOne(String(l.entry.uid), { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: THREAD_HEADERS }, { uid: true });
+              const m = await fetchMessage(client, l.entry.uid, { flags: true, bodyStructure: true, internalDate: true, headers: THREAD_HEADERS });
               const sameMessage = !!m && (l.entry.messageId ? indexEntryOf(m).messageId === l.entry.messageId : fingerprintFor(m) === entryFingerprint(l.entry));
               if (!m || !sameMessage) {
                 // Moved or deleted since the last sync (or a wrong entry): re-read at the next sync.
@@ -1484,9 +1495,7 @@ export async function warmBodies(mailbox: MailboxConfig, locs: IndexLocated[], d
         for (let i = 0; i < list.length; i += WARM_CHUNK) {
           if (yieldNow()) return false;
           const chunk = list.slice(i, i + WARM_CHUNK);
-          const fetched: FetchMessageObject[] = [];
-          // Collected first: imapflow can't download inside the fetch loop.
-          for await (const m of client.fetch(chunk.map((l) => l.entry.uid), { uid: true, envelope: true, bodyStructure: true, headers: ['message-id'] }, { uid: true })) fetched.push(m);
+          const fetched = await fetchMessages(client, chunk.map((l) => l.entry.uid), { bodyStructure: true, headers: ['message-id'] });
           for (const m of fetched) {
             if (yieldNow()) return false;
             const l = chunk.find((x) => x.entry.uid === m.uid);
@@ -1602,7 +1611,7 @@ export function scanInbox(
       const uids = await client.search({ all: true }, { uid: true });
       if (!Array.isArray(uids) || !uids.length) return;
       const newest = uids.sort((a, b) => b - a).slice(0, opts.limit);
-      for await (const m of client.fetch(newest, { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: SCAN_HEADERS }, { uid: true })) {
+      for (const m of await fetchMessages(client, newest, { flags: true, bodyStructure: true, internalDate: true, headers: SCAN_HEADERS })) {
         const summary: ScannedMessage = {
           ...summarize(mailbox, inbox, m),
           inReplyTo: messageIds(headerValue(m.headers, 'in-reply-to'))[0],

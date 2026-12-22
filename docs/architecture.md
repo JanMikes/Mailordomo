@@ -494,6 +494,10 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   interactive ones (UI, `thread`, `threads`) when a sending mailbox's index is > 20 s old or a read-only
   one's > 5 min, background ones (follow-up reminders) at 2 / 15 min. Accounts on one host one after
   another. Never holds several mailboxes' connections at once.
+- **Fetching** (`src/envelope.ts`): iCloud silently leaves some old messages out of any FETCH that asks for
+  ENVELOPE. `fetchMessages` asks for those again without it and builds the envelope from the headers. Every
+  fetch that needs an envelope goes through it: a message indexed one way and read another would look moved.
+  A UID that can't be read at all doesn't cause a save.
 - **Threads** (`getThread`): from the index when every readable mailbox is complete, else (and with
   `?source=imap`) the IMAP search (`imapThread`). Participants' messages join by Message-ID links or the
   same base subject; anyone else's only if the thread references its Message-ID. Copies in several

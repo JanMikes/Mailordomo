@@ -53,6 +53,7 @@ src/store.ts      Mail type, one JSON file per mail in <data>/mails/, audit.json
 src/compose.ts    plain text → HTML + signature, MIME building (nodemailer MailComposer)
 src/transport.ts  SMTP send + error classification, IMAP client, connection check
 src/mailbox.ts    IMAP: connections (reused, retried), inbox list, read, thread lookup, attachments, index sync; writes only the Sent copy, \Answered and the archive move
+src/envelope.ts   fetching messages by UID; the envelope from the headers for those a server (iCloud) leaves out
 src/mailindex.ts  local header index of every mailbox (<data>/cache/index/): threads without IMAP searches
 src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): read once, reused
 src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
