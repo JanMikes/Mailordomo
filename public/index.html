@@ -556,7 +556,7 @@ const state = {
   editing: false, previewMode: 'html', lastPreviewKey: null, lastListKey: null, lastScrolledId: null, busy: false,
   // The mail version the detail pane really shows, and the one it's loading (previewKey).
   shownKey: null, loadingKey: null,
-  inbox: null, inboxFilter: 'needs', inboxSel: null, inboxOrder: [],
+  inbox: null, inboxFilter: 'needs', inboxSel: null, inboxOrder: [], leaving: new Set(),
   // A reply draft opened from its inbox message: { mailId, messageId }. Approving it goes on in the inbox.
   fromInbox: null,
   threads: new Map(), notes: {},
@@ -1480,7 +1480,7 @@ const inboxCurrent = () => inboxItems().find((i) => i.messageId === state.inboxS
 
 function inboxVisible() {
   const filter = INBOX_FILTERS.find((f) => f.key === state.inboxFilter) ?? INBOX_FILTERS[0];
-  const list = inboxItems().filter((i) => inFilter(filter, i) && itemInFilter(i));
+  const list = inboxItems().filter((i) => inFilter(filter, i) && itemInFilter(i) && !state.leaving.has(i.messageId));
   if (filter.key !== 'needs') return list;
   // Urgent, then high, on top; the rest stays newest first. Stable, so date order holds within a level.
   const top = (i) => (prioOf(i) === 'urgent' ? 2 : prioOf(i) === 'high' ? 1 : 0);
@@ -1949,6 +1949,7 @@ function renderInboxDetail() {
 function selectInbox(messageId) {
   state.person = null;
   if (state.move?.messageId !== messageId) state.move = null;
+  state.fromInbox = null;
   state.inboxSel = messageId;
   history.replaceState(null, '', '#inbox');
   render(true);
@@ -2025,24 +2026,55 @@ async function inboxAction(action, target) {
   if (action === 'unsnooze') return act(() => api('POST', '/api/inbox/snooze', { ref: item.messageId, hours: 0 }), 'Reminders back on');
 }
 
+// "Mark as done" in quick succession: each message leaves the list at once and the next one is shown; the moves run
+// one after another behind it. One Undo brings back everything archived while its message was up.
+let archiving = Promise.resolve();
+let archived = { action: null, groups: [], items: [] };
+
 /** "Mark as done": archive the conversation's inbox messages, move on to the next, offer Undo. */
-async function archiveInbox(item) {
+function archiveInbox(item) {
+  const id = item.messageId;
+  if (state.leaving.has(id)) return;
   const list = inboxVisible();
-  const at = list.findIndex((x) => x.messageId === item.messageId);
+  const at = list.findIndex((x) => x.messageId === id);
   const next = list[at + 1] ?? list[at - 1];
-  let archived, dryRun;
-  const ok = await act(async () => { ({ archived, dryRun } = await api('POST', '/api/inbox/archive', { ref: item.messageId })); });
-  if (!ok) return;
-  state.threads.delete(item.messageId);
+  state.leaving.add(id);
   if (next) selectInbox(next.messageId);
-  const count = new Set(archived.flatMap((g) => g.messageIds)).size;
-  // Nothing left in INBOX to move: archived or deleted in Mail since the last poll. Nothing to undo.
-  if (!count && !dryRun) return toast(`Already gone from the inbox (archived or deleted in Mail): ${item.subject || '(no subject)'}`);
-  const undo = () => act(() => api('POST', '/api/inbox/unarchive', { archived }), 'Back in the inbox').then((back) => {
-    state.threads.delete(item.messageId);
-    if (back) selectInbox(item.messageId);
+  else { state.inboxSel = null; render(true); }
+  archiving = archiving.then(async () => {
+    try {
+      const r = await api('POST', '/api/inbox/archive', { ref: id });
+      state.threads.delete(id);
+      await refresh(true);
+      state.leaving.delete(id);
+      render();
+      archivedToast(item, r);
+    } catch (err) {
+      // Still in the inbox: back into the list, without pulling the owner away from what they read now.
+      state.leaving.delete(id);
+      render();
+      toast(`Not archived: ${item.subject || '(no subject)'}. ${err.message}`, { error: true });
+    }
   });
-  toast(`${dryRun ? 'Dry run, not moved' : 'Archived'}${count > 1 ? ` ${count} messages` : ''}: ${item.subject || '(no subject)'}`, { action: { label: 'Undo', run: undo } });
+}
+
+function archivedToast(item, { archived: groups, dryRun }) {
+  const count = new Set(groups.flatMap((g) => g.messageIds)).size;
+  const subject = item.subject || '(no subject)';
+  // Nothing left in INBOX to move: archived or deleted in Mail since the last poll. Nothing to undo.
+  if (!count && !dryRun) return toast(`Already gone from the inbox (archived or deleted in Mail): ${subject}`);
+  const more = archived.action && toastAction === archived.action;
+  const batch = { groups: [...(more ? archived.groups : []), ...groups], items: [...(more ? archived.items : []), item] };
+  const undo = () => {
+    archiving = archiving.then(() => act(() => api('POST', '/api/inbox/unarchive', { archived: batch.groups }), 'Back in the inbox').then((back) => {
+      batch.items.forEach((i) => state.threads.delete(i.messageId));
+      if (back && state.tab === 'inbox' && !state.person) selectInbox(batch.items[0].messageId);
+    }));
+  };
+  const n = batch.items.length;
+  const what = n > 1 ? ` ${n} conversations` : `${count > 1 ? ` ${count} messages` : ''}: ${subject}`;
+  archived = { ...batch, action: { label: n > 1 ? `Undo all ${n}` : 'Undo', run: undo } };
+  toast(`${dryRun ? 'Dry run, not moved' : 'Archived'}${what}`, { action: archived.action });
 }
 
 $('detail').addEventListener('input', (e) => {
@@ -2823,6 +2855,8 @@ function select(id, { switchTab = true } = {}) {
   if (!mailInFilter(m)) setMailboxFilter('');
   state.editing = false;
   state.person = null;
+  // Wandered off to another mail: approving that reply later belongs to Drafts.
+  if (state.fromInbox?.mailId !== id) state.fromInbox = null;
   state.selectedId = id;
   if (switchTab && tabOf(m.status) !== state.tab) { state.tab = tabOf(m.status); state.tag = ''; }
   history.replaceState(null, '', `#${id}`);
@@ -2931,6 +2965,7 @@ $('tabs').addEventListener('click', (e) => {
 });
 
 function openTab(tab) {
+  state.fromInbox = null;
   state.tab = tab;
   state.tag = '';
   state.editing = false;
@@ -3074,6 +3109,7 @@ $('detail').addEventListener('click', (e) => {
   if (action === 'approve') return approve(m);
   if (action === 'discard') return discard(m);
   if (action === 'edit') return renderEdit();
+  if (action === 'retry' && !isShown(m)) return;
   const done = { unapprove: `Stopped. #${m.id} is back in drafts.`, retry: `#${m.id} queued again`, restore: `Restored #${m.id}`, 'sent-folder': `#${m.id} saved to Sent`, 'after-send': `#${m.id}: conversation archived` };
   act(() => api('POST', `/api/mails/${m.id}/${action}`), done[action]);
 });
