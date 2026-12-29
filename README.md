@@ -196,7 +196,10 @@ inbox?"*. The skill drafts and shows you the ids and review links. It approves n
   Code sessions worked on one, with the directory and the command to resume them.
 - **Follow-ups** shows what's answered or due, with the whole conversation; you get a notification when one is
   due. **D** closes one, **S** snoozes it for three working days, both with Undo.
-- **/** finds a person or a conversation, **1**–**6** switch tabs, **?** lists every shortcut.
+- **Reports** collects what your own scheduled jobs found (`mailordomo report`, nothing is sent): each one's key
+  numbers with the change since the last run, what to do about it, and the text. You get a notification for each,
+  and one when a job stops reporting. **C** hands one to Claude, **D** closes it and archives its copy in your inbox.
+- **/** finds a person or a conversation, **1**–**7** switch tabs, **?** lists every shortcut.
 
 CLI reference: `mailordomo help`.
 

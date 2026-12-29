@@ -393,6 +393,27 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
   `QUICK_REPLY_PRESET` (`opus-low` default; `opus-medium`, `opus-high`, `sonnet-low`, `sonnet-medium`).
   The UI remembers the dropdown per browser. `CLAUDE_BIN` as for triage.
 
+## Reports (`src/reports.ts`)
+
+- What one of the owner's own scheduled jobs found or did, sent with `mailordomo report`. Not a mail: no draft, no
+  approval, no queue, no duplicate check, no triage, no quick reply. `status` (`ok`, `attention`, `failed`) is a label;
+  every report is listed.
+- **Kept first** (`data/reports/000012.json`, shown as R12), then announced (a notification that opens it), then copied
+  unread into the INBOX of the profile's first sending mailbox (IMAP APPEND; `mail: false` leaves that out). A copy
+  that fails is noted on the report and not repeated. The copy has the state `report` in the inbox view, outside
+  "Needs reply"; reading it on the phone marks the report as read at the next poll.
+- **A job** is a profile and a `name`; its runs belong together. A number's change and trend compare the same label in
+  the runs before, when both read as numbers with the same unit (`numeric()`).
+- **Open** are reports not marked done. One that was read, has no open action and isn't the job's latest is `earlier`:
+  only in the job's history. "Done" takes those along and moves all their mail copies to the archive folder.
+- `every` (`12h`, `1d`, `1w`): when the next report is a quarter of that late (at least an hour), the job is listed
+  under "Didn't report" and notified once, at the second look 15 minutes apart, so jobs that launchd starts right
+  after a wake-up aren't called missing.
+- `key` names the run: the same key again returns the report that's there.
+- **While the server is down** the CLI writes the report into `<home>/report-outbox/` (`src/reportoutbox.ts`) and
+  exits 0. The server takes the folder in at the start and every minute; one it can't read becomes a failed report.
+- `mailordomo work start R12` works on a report as on a message.
+
 ## Follow-ups (`src/followups.ts`)
 
 - A follow-up is a `promise` (the owner owes them something) or an `expect` (waiting for their answer),
@@ -428,8 +449,8 @@ write (follow-ups, several drafts, moving mail) or a longer conversation.
 ## Mailbox reading (`src/mailbox.ts`)
 
 - Read-only: mailboxes are opened with EXAMINE and bodies fetched with BODY.PEEK, so nothing
-  is marked as read. The exceptions write: `appendToSent` (the copy of a sent mail), `markAnswered` (↩ after a
-  reply is sent) and `moveMessages` (INBOX ↔ archive folder, for "Mark as done" and its undo, and Sent → archive
+  is marked as read. The exceptions write: `appendToSent` (the copy of a sent mail), `appendToInbox` (the copy of a report), `markAnswered` (↩ after a
+  reply is sent) and `moveMessages` (INBOX ↔ archive folder, for "Mark as done" on mail or a report and its undo, and Sent → archive
   for a reply approved with "Archive conversation"). One IMAP connection at a time per mailbox (a promise chain
   each); different mailboxes run in parallel.
 - **Connections are reused** (`withImap`): after a request that went fine, the mailbox's connection stays open
@@ -596,6 +617,8 @@ All under the data folder (`<data>`, default `<home>/data`):
 - `data/attachments/000042/<id>`: the mail's attached files (see Attachments).
 - `data/audit.jsonl`: an append-only global log, one line per event.
 - `data/followups/000003.json`: a follow-up with its history (see Follow-ups).
+- `data/reports/000012.json`: a report (see Reports); `data/reports.json`: which messages were reports before that.
+- `report-outbox/` (in the home): reports of jobs that ran while the server was down.
 - `data/work.json`: work statuses and Claude sessions (see Work).
 - `data/people.json`: the owner's notes about people (see People).
 - `data/queue.json`: pause state, global and per mailbox (`mailboxes: {support: {pauseReason}}`).
@@ -701,7 +724,13 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | GET    | `/api/attachment?ref=&index=[&inline=1]` | one attachment's bytes; `inline=1` displays raster images (sandbox CSP, nosniff) |
 | GET    | `/api/inbox/overview`          | last poll of all mailboxes, classified: items with `mailbox`, `state`, `reason`, `snippet`, `replies`; `errors` per mailbox |
 | POST   | `/api/inbox/refresh`           | poll INBOX now                                                            |
-| POST   | `/api/reports`                 | `{profile, name, subject, body, handoff?}`: a report of one of the owner's own jobs, stored unread in the INBOX of the profile's first sending mailbox (IMAP APPEND, no SMTP, no recipient field) |
+| POST   | `/api/reports`                 | `{profile, name, subject, body, handoff?, status?, numbers?: [{label, value}], actions?: [{text, handoff?}], key?, every?, mail?}`: a report of one of the owner's own jobs (see Reports). 201, or 200 with `duplicate` for a known `key` |
+| GET    | `/api/reports`                 | every open report and the newest 500 others, without their text           |
+| GET    | `/api/reports/:id`             | one with its text (`:id` is `12` or `R12`, here and below)                |
+| POST   | `/api/reports/:id/seen`        | `{seen}`                                                                  |
+| POST   | `/api/reports/:id/action`      | `{n, done}`: tick the n-th action (from 1), or open it again              |
+| POST   | `/api/reports/:id/stop-expecting` | the job isn't expected to report any more                              |
+| POST   | `/api/reports/handled`         | `{ids, handled}`: the owner's "Done" or its undo; answers every id that changed, the mail copies move to the archive (or back) behind it |
 | POST   | `/api/inbox/done`              | `{ref, done}`: "No reply needed" or undo (local only)                     |
 | POST   | `/api/inbox/archive`           | `{ref}`: "Mark as done", moves the conversation's inbox messages to the archive; `{archived, dryRun}` |
 | POST   | `/api/inbox/unarchive`         | `{archived}` from the above: moves them back to INBOX                      |

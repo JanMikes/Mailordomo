@@ -25,8 +25,11 @@ export interface CacheEntry {
 }
 
 /** What identifies the content besides the Message-ID (the envelope, not the per-copy INTERNALDATE). */
+/** A header's line breaks undone: Seznam passes a long subject on as it was folded. */
+export const unfold = (value: string) => value.replace(/\r?\n(?=[ \t])/g, '');
+
 export const fingerprintOf = (m: { date?: string; from?: string; subject: string }) =>
-  `${m.date ?? ''}|${(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from ?? '').toLowerCase()}|${m.subject}`;
+  `${m.date ?? ''}|${(m.from?.match(/<([^>]+)>$/)?.[1] ?? m.from ?? '').toLowerCase()}|${unfold(m.subject)}`;
 
 export class MessageCache {
   private readonly dir: string;

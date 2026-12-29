@@ -19,7 +19,7 @@ import type { TriageView } from './triage.ts';
 import type { ReportInfo } from './reports.ts';
 import type { WorkView } from './work.ts';
 
-export type InboxState = 'needs-reply' | 'drafted' | 'answered' | 'automated' | 'done' | 'own' | 'earlier';
+export type InboxState = 'needs-reply' | 'drafted' | 'answered' | 'automated' | 'done' | 'own' | 'earlier' | 'report';
 
 export interface InboxItem extends ScannedMessage {
   state: InboxState;
@@ -66,7 +66,7 @@ interface MailboxScan {
   error?: string;
 }
 
-const STATES: InboxState[] = ['needs-reply', 'drafted', 'answered', 'automated', 'done', 'own', 'earlier'];
+const STATES: InboxState[] = ['needs-reply', 'drafted', 'answered', 'automated', 'done', 'own', 'earlier', 'report'];
 
 /**
  * Groups inbox messages into conversations: linked through In-Reply-To/References, or from
@@ -389,6 +389,14 @@ export class InboxWatcher {
     return restored;
   }
 
+  /** The inbox copies of reports the owner marked as done, or an undo of that. */
+  async moveReports(groups: Archived, to: 'archive' | 'inbox'): Promise<Archived> {
+    const moved = await this.move(groups, to);
+    for (const id of moved.flatMap((g) => g.messageIds)) to === 'archive' ? this.archived.set(id, Date.now()) : this.archived.delete(id);
+    emitChange();
+    return moved;
+  }
+
   /**
    * Moves per mailbox and source folder (in parallel; INBOX unless `source` says otherwise); fails with
    * what did and didn't move when a mailbox fails. A dry run moves nothing: archived messages are only
@@ -465,6 +473,8 @@ export class InboxWatcher {
       const earlier = messages.filter((o) => o !== m && o.messageId && newest.get(o.messageId) === m).map((o) => o.ref);
       const base = { ...m, profile: profileOf(m), snippet: (m.messageId && this.snippets.get(m.messageId)) ?? '', replies, earlier, followUps: this.followUpsFor?.(m) ?? [], work: this.workFor?.(m), report: this.reportFor?.(m) };
       if (m.from && own.has(bareOf(m.from)) && !m.author) return { ...base, state: 'own', reason: 'from you' };
+      // The copy of a report that has its place in the Reports tab.
+      if (base.report?.id) return { ...base, state: 'report', reason: `report R${base.report.id} of your job "${base.report.name}"` };
       // Only the newest message of a conversation needs an answer; replying to it covers the rest.
       if (latest && latest !== m) return { ...base, state: 'earlier', reason: `newer message in this conversation: ${latest.ref}` };
       if (m.answered) return { ...base, state: 'answered', reason: 'answered (↩ flag)' };
@@ -483,7 +493,7 @@ export class InboxWatcher {
     // The same person's other conversations: the newest message of each (not automated mail, not the owner's).
     const heads = new Map<string, Omit<InboxItem, 'samePerson' | 'triage'>[]>();
     for (const i of items) {
-      if (i.state === 'own' || i.state === 'earlier' || i.state === 'automated' || !i.messageId) continue;
+      if (i.state === 'own' || i.state === 'earlier' || i.state === 'automated' || i.state === 'report' || !i.messageId) continue;
       const who = personOf(i);
       if (who) heads.set(`${i.profile ?? ''}|${who}`, [...(heads.get(`${i.profile ?? ''}|${who}`) ?? []), i]);
     }

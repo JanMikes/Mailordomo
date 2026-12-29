@@ -261,6 +261,14 @@ export class Work {
     this.save(r, 'work', `done · ${note}`);
   }
 
+  /** finish() taken back: what it said before isn't known any more, so there's no status. */
+  unfinish(m: { messageId?: string }, profile: string | undefined, note: string) {
+    const r = this.byMessage(m, profile);
+    if (r?.status !== 'done' || r.by || r.note !== note) return;
+    this.setStatus(r, undefined);
+    this.save(r, 'work', 'cleared · undone');
+  }
+
   /**
    * After a poll that read every inbox: work on messages that have left it (answered and archived in the
    * mail app) is over, unless a mail for it still waits (`openMail`).

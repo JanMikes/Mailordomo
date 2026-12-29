@@ -834,3 +834,21 @@ instead (IMAP APPEND, unread).
   use the same From, and "Copy for Claude" starts a report's prompt with the job's own handoff (a slash command).
 - **No triage and no quick reply.** There is nobody to answer, and a report may quote text aimed at an AI.
 - **Never repeated after an unclear failure**, like the Sent copy: the job says so instead.
+
+## 2026-12-30 — A tab for reports
+
+The owner gets many reports from scheduled jobs and wants their numbers and what follows from them, not only the
+failures. Among mail they get lost, and in "Needs reply" they push up a count that means people.
+
+- **Kept in Mailordomo, the inbox gets a copy.** Before, the inbox was the only place. Now a report survives an IMAP
+  failure or being archived on the phone, and jobs can be compared run by run. The copy stays because the UI is only
+  on this Mac.
+- **The state `report` instead of "Needs reply"** for the copy. Reports from before (only in `reports.json`) stay where
+  they were: they aren't in the tab.
+- **Nothing unread or unfinished leaves the list by itself.** A newer run only replaces one that was read and has no open
+  action. Replacing every older one would hide a night's findings; keeping all would bury the list.
+- **Numbers and actions are fields, not parsed from the text.** A job knows them; guessing them from prose breaks silently.
+- **No good or bad colour on a change.** Mailordomo can't know whether more is better.
+- **Mailordomo announces reports, and takes them in when it was down.** Jobs showed their own `osascript` notifications,
+  and a click on those opens Script Editor.
+- **The CLI can list, show and tick, not mark as done.** Done moves mail, which stays the owner's click.

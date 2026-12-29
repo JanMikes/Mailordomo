@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { execFile, spawnSync } from 'node:child_process';
 import { claudeSession, invokedName, resolveProfile, secretSetArgv, type ProfileSource } from '../src/cliprofile.ts';
 import { KEYCHAIN_SERVICE, resolveHome } from '../src/configload.ts';
+import { queueReport } from '../src/reportoutbox.ts';
 
 const BASE = (process.env.MAILORDOMO_URL || 'http://localhost:4580').replace(/\/$/, '');
 
@@ -105,10 +106,28 @@ profile's repos. Without one, reads show every profile (each line says which) an
                                        automated, not marked done. Includes drafted ones
                                        ([#12 draft]). --all: every inbox message with its
                                        state. --refresh: poll now
-  mailordomo report --profile <id> --name <job> --subject <text> --body - [--handoff </skill>]
-                                       put a report of one of your own scheduled jobs into your own
-                                       inbox, unread. Nothing is sent and the recipient can't be
-                                       chosen. --handoff: first line of its "Copy for Claude"
+  mailordomo report --profile <id> --name <job> --subject <text> --body - [options]
+                                       a report of one of your own scheduled jobs: it's in the
+                                       Reports tab at once, with a notification, and a copy goes
+                                       unread into your own inbox. Nothing is sent, no approval is
+                                       needed, and the recipient can't be chosen
+      --number "<label>=<value>"       a key number, e.g. --number "New orders=12" (repeatable).
+                                       Keep the labels the same: each run shows the change
+      --action "<text>"                something to do about it (repeatable). "<text> => <prompt>"
+                                       also says what its "Copy for Claude" starts with
+      --status ok|attention|failed     a label for the list
+      --handoff </skill>               what the report's "Copy for Claude" starts with
+      --key <run>                      e.g. the date: the same key again is the same report, so a
+                                       retry is safe
+      --every 12h|1d|1w                how often the job reports: you're told when it doesn't
+      --no-mail                        only in Mailordomo, no copy in the inbox
+                                       Exit code 0 = kept, also while Mailordomo isn't running (it's
+                                       taken in at the next start). Anything else = not kept
+  mailordomo reports [--all] [--name <job>] [--limit <n>]
+                                       open reports, newest first (--all: also done and older ones)
+  mailordomo reports show R12          one report: numbers, actions, text, the job's last runs
+  mailordomo reports tick R12 2 [--undo]
+                                       tick its 2nd action off (only a marker)
   mailordomo done <ref|Message-ID>... [--undo]
                                        mark as "no reply needed" (local; mailbox untouched)
   mailordomo inbox [--mailbox <id>] [--folder <name>] [--limit <n>] [--unread]
@@ -271,6 +290,24 @@ interface Mail {
   events?: { at: string; type: string; detail?: string }[];
 }
 
+interface Report {
+  id: number;
+  profile: string;
+  name: string;
+  subject: string;
+  status?: string;
+  handoff?: string;
+  numbers: { label: string; value: string; previous?: string }[];
+  actions: { text: string; handoff?: string; doneAt?: string }[];
+  openActions: number;
+  every?: string;
+  missed?: { since: string };
+  earlier: boolean;
+  createdAt: string;
+  seenAt?: string;
+  handledAt?: string;
+}
+
 interface FollowUp {
   id: number;
   profile?: string;
@@ -337,6 +374,11 @@ const { values: opts, positionals } = parseArgs({
     tag: { type: 'string' },
     name: { type: 'string' },
     handoff: { type: 'string' },
+    number: { type: 'string', multiple: true },
+    action: { type: 'string', multiple: true },
+    key: { type: 'string' },
+    every: { type: 'string' },
+    'no-mail': { type: 'boolean' },
     context: { type: 'string' },
     'context-file': { type: 'string' },
     file: { type: 'string' },
@@ -380,6 +422,8 @@ const { values: opts, positionals } = parseArgs({
 });
 
 class CliError extends Error {}
+/** Nobody listens: the request surely wasn't taken. */
+class NotRunningError extends CliError {}
 
 /** Sent with every change, so the owner finds the session that made it. */
 const session = claudeSession(process.env, process.cwd());
@@ -397,7 +441,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     // Only a refused connection means it's down; anything else (e.g. a long batch timing out) is reported as it is.
     const code = (err as { cause?: { code?: string } }).cause?.code;
     if (code && code !== 'ECONNREFUSED') throw new CliError(`Request to Mailordomo failed (${code}): ${(err as Error).message}`);
-    throw new CliError(`Mailordomo is not running at ${BASE}.\nRestart the Mailordomo agent (see README), or run "pnpm start" in the repo.`);
+    throw new NotRunningError(`Mailordomo is not running at ${BASE}.\nRestart the Mailordomo agent (see README), or run "pnpm start" in the repo.`);
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new CliError(data.error ?? `HTTP ${res.status}`);
@@ -1111,16 +1155,76 @@ async function main() {
     }
 
     case 'report': {
-      const { profile } = await currentProfile();
-      const allowed = ['profile', 'name', 'subject', 'body', 'body-file', 'handoff', 'json'];
+      const allowed = ['profile', 'name', 'subject', 'body', 'body-file', 'handoff', 'number', 'action', 'status', 'key', 'every', 'no-mail', 'json'];
       const extra = Object.keys(opts).filter((o) => !allowed.includes(o));
-      if (extra.length) throw new CliError(`--${extra[0]} doesn't work with "mailordomo report" (a report goes to your own inbox, nowhere else)`);
+      if (extra.length) throw new CliError(`--${extra[0]} doesn't work with "mailordomo report" (a report goes to you, nowhere else)`);
       if (args.length || !opts.name || !opts.subject || (opts.body === undefined && opts['body-file'] === undefined)) {
-        throw new CliError('Usage: mailordomo report --profile <id> --name <job> --subject <text> --body - [--handoff </skill>]');
+        throw new CliError('Usage: mailordomo report --profile <id> --name <job> --subject <text> --body - [--number "<label>=<value>"] [--action "<text>"] [--status ok|attention|failed] [--handoff </skill>] [--key <run>] [--every 1d] [--no-mail]');
       }
       const { subject, body } = fieldsFromFlags();
-      const r = await api<{ messageId: string; mailbox: string; dryRun: boolean }>('POST', '/api/reports', { profile, name: opts.name, subject, body, ...(opts.handoff ? { handoff: opts.handoff } : {}) });
-      return out(r, () => console.log(`Report "${opts.subject}" is in the inbox of ${r.mailbox}${r.dryRun ? ' (dry run: not really)' : ''}: ${r.messageId}`));
+      const numbers = opts.number?.map((n) => {
+        const at = n.lastIndexOf('=');
+        if (at < 1 || !n.slice(at + 1).trim()) throw new CliError(`--number "${n}": write it as "<label>=<value>", e.g. "New orders=12"`);
+        return { label: n.slice(0, at).trim(), value: n.slice(at + 1).trim() };
+      });
+      const actions = opts.action?.map((a) => {
+        const at = a.indexOf(' => ');
+        return at < 0 ? { text: a } : { text: a.slice(0, at), handoff: a.slice(at + 4) };
+      });
+      const payload: Record<string, unknown> = {
+        name: opts.name, subject, body, handoff: opts.handoff, status: opts.status, numbers, actions, key: opts.key, every: opts.every, ...(opts['no-mail'] ? { mail: false } : {}),
+      };
+      // Said here too, because a report that waits for the next start is only checked then.
+      if (opts.status !== undefined && !['ok', 'attention', 'failed'].includes(opts.status)) throw new CliError('--status must be ok, attention or failed');
+      if (opts.every !== undefined && !/^[1-9]\d{0,2}[hdw]$/i.test(opts.every)) throw new CliError('--every must be like 12h, 1d or 1w');
+      try {
+        const { profile } = await currentProfile();
+        const r = await api<{ id: number; messageId: string; mailbox?: string; mail: { status: string; error?: string }; duplicate: boolean; dryRun: boolean }>('POST', '/api/reports', { profile, ...payload });
+        if (r.mail.status === 'failed') console.error(`Its copy may not be in the inbox of ${r.mailbox}: ${r.mail.error}. The report itself is in the Reports tab; don't send it again.`);
+        return out(r, () => console.log(r.duplicate ? `R${r.id} is this report already (same --key), nothing added` : `R${r.id} "${opts.subject}" is in Reports${r.mail.status === 'ok' ? `, with a copy in the inbox of ${r.mailbox}` : ''}${r.dryRun ? ' (dry run: no real copy)' : ''}: ${r.messageId}`));
+      } catch (err) {
+        // The default instance only: another MAILORDOMO_URL (a dev server) has a home this command doesn't know.
+        const home = !process.env.MAILORDOMO_URL || process.env.MAILORDOMO_HOME ? resolveHome() : undefined;
+        if (!(err instanceof NotRunningError) || !home || !fs.existsSync(path.join(home, 'config.json'))) throw err;
+        const profile = opts.profile || process.env.MAILORDOMO_PROFILE;
+        if (!profile) throw new CliError(`${err.message}\nWith --profile, the report would wait for the next start.`);
+        const file = queueReport(home, { profile, ...payload });
+        return out({ queued: true, file }, () => console.log(`Mailordomo is not running. The report is kept and shows up in Reports at the next start: ${file}`));
+      }
+    }
+
+    case 'reports': {
+      const [sub, ref, n] = args;
+      if (sub === 'show') {
+        if (!ref) throw new CliError('Usage: mailordomo reports show R12');
+        const r = await api<Report & { body: string }>('GET', `/api/reports/${encodeURIComponent(ref)}`);
+        const runs = await api<Report[]>('GET', `/api/reports?profile=${encodeURIComponent(r.profile)}`);
+        return out(r, () => {
+          console.log(`R${r.id}  [${r.profile}] ${r.name}${r.status ? ` (${r.status})` : ''}, ${when(r.createdAt)}${r.handledAt ? ', done' : ''}`);
+          console.log(`Subject: ${r.subject}`);
+          if (r.handoff) console.log(`Handled with: ${r.handoff}`);
+          if (r.numbers.length) console.log(`\n${r.numbers.map((x) => `${x.label}: ${x.value}${x.previous !== undefined ? `  (before: ${x.previous})` : ''}`).join('\n')}`);
+          if (r.actions.length) console.log(`\nActions:\n${r.actions.map((a, i) => `${i + 1}. [${a.doneAt ? 'x' : ' '}] ${a.text}${a.handoff ? `  => ${a.handoff}` : ''}`).join('\n')}`);
+          console.log(`\n${r.body}`);
+          const others = runs.filter((x) => x.name === r.name && x.id !== r.id).slice(0, 5);
+          if (others.length) console.log(`\nThe job's other runs: ${others.map((x) => `R${x.id} ${when(x.createdAt)} "${x.subject}"`).join('; ')}`);
+        });
+      }
+      if (sub === 'tick') {
+        if (!ref || !/^\d+$/.test(n ?? '')) throw new CliError('Usage: mailordomo reports tick R12 <action number> [--undo]');
+        const r = await api<Report>('POST', `/api/reports/${encodeURIComponent(ref)}/action`, { n: Number(n), done: !opts.undo });
+        return out(r, () => console.log(`R${r.id}: ${opts.undo ? 'opened again' : 'ticked'} "${r.actions[Number(n) - 1].text}", ${r.openActions} left`));
+      }
+      if (sub && sub !== 'list') throw new CliError('Usage: mailordomo reports [--all] [--name <job>] | reports show R12 | reports tick R12 2 [--undo]');
+      const all = await api<Report[]>('GET', `/api/reports?${await scopeQuery()}`);
+      const list = all.filter((r) => (opts.all || (!r.handledAt && !r.earlier)) && (!opts.name || r.name === opts.name)).slice(0, Number(opts.limit) || 50);
+      return out(list, () => {
+        if (!list.length) return console.log(opts.all ? 'No reports.' : 'No open reports.');
+        for (const r of list) {
+          console.log(`R${r.id}  ${when(r.createdAt)}  ${profileTag(r.profile)}${r.name}${r.status ? ` (${r.status})` : ''}: ${r.subject}${r.handledAt ? '  [done]' : r.seenAt ? '' : '  [new]'}${r.openActions ? `  [${r.openActions} to do]` : ''}${r.missed ? `  [no report since, expected every ${r.every}]` : ''}`);
+          if (r.numbers.length) console.log(`    ${r.numbers.map((x) => `${x.label} ${x.value}`).join(' · ')}`);
+        }
+      });
     }
 
     case 'done': {

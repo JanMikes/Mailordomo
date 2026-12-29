@@ -8,7 +8,7 @@
 import type { FetchMessageObject, ImapFlow, MessageAddressObject, MessageStructureObject } from 'imapflow';
 import { config, ownAddresses, primaryMailbox, readableMailboxes, type MailboxConfig } from './config.ts';
 import { mailIndex, type FolderIndex, type IndexEntry, type Located as IndexLocated } from './mailindex.ts';
-import { fingerprintOf, messageCache, type CacheEntry } from './msgcache.ts';
+import { fingerprintOf, messageCache, unfold, type CacheEntry } from './msgcache.ts';
 import { fetchMessage, fetchMessages } from './envelope.ts';
 import { OAuthError } from './oauth.ts';
 import { findSentFolder, imapClient } from './transport.ts';
@@ -547,7 +547,7 @@ function summarize(mailbox: MailboxConfig, folder: string, m: FetchMessageObject
     from,
     to: addresses(env.to),
     cc: addresses(env.cc),
-    subject: env.subject ?? '',
+    subject: unfold(env.subject ?? ''),
     seen: m.flags?.has('\\Seen') ?? false,
     answered: m.flags?.has('\\Answered') ?? false,
     flagged: m.flags?.has('\\Flagged') ?? false,
@@ -1125,7 +1125,7 @@ function indexEntryOf(m: FetchMessageObject): IndexEntry {
     // Only from a fetch that asked for them (INDEX_HEADERS): an entry with these says "none" when they're empty.
     deliveredTo: deliveredTo(m.headers, 'delivered-to'),
     xOriginalTo: deliveredTo(m.headers, 'x-original-to'),
-    subject: env.subject ?? '',
+    subject: unfold(env.subject ?? ''),
     date: isoDate(env.date) ?? isoDate(m.internalDate),
     envelopeDate: isoDate(env.date),
     seen: m.flags?.has('\\Seen') ?? false,

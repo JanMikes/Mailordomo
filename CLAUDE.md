@@ -56,7 +56,8 @@ src/mailbox.ts    IMAP: connections (reused, retried), inbox list, read, thread 
 src/envelope.ts   fetching messages by UID; the envelope from the headers for those a server (iCloud) leaves out
 src/mailindex.ts  local header index of every mailbox (<data>/cache/index/): threads without IMAP searches
 src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): read once, reused
-src/reports.ts    a scheduled job's report put into the owner's own INBOX (`mailordomo report`): never sent, remembered by Message-ID
+src/reports.ts    reports of the owner's scheduled jobs (`mailordomo report`, the Reports tab): numbers and their change, actions, missed runs; a copy in the own INBOX, never sent
+src/reportoutbox.ts   reports left by the CLI while the server is down (<home>/report-outbox/), taken in at the next start
 src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
 src/inbox.ts      "Needs reply" view: polls every mailbox's INBOX, merges, classifies, "no reply needed"
 src/triage.ts     inbox priority: classifies "needs reply" mail in the background, rules, overrides, reminders
@@ -159,8 +160,8 @@ test/             node --test suites (temp homes, fake mailboxes, never the netw
   returns it to `draft`.
 - Anything unexpected from SMTP (non-250 response, rejected recipients, auth or throttling errors,
   unknown errors) **pauses the queue** and sends a notification. Prefer pausing to guessing.
-- IMAP reading stays read-only. The only writes are `\Answered` after a reply and the owner's "Mark as
-  done" click (move to the archive folder); the CLI and the skill never move, flag or delete mail. Never
+- IMAP reading stays read-only. The only writes are the Sent copy, `\Answered` after a reply, a report's copy in
+  the own INBOX, and the owner's "Mark as done" click, on a report too (move to the archive folder); the CLI and the skill never move, flag or delete mail. Never
   use `SEARCH HEADER In-Reply-To/References` on Seznam, because it kills the connection. Don't run IMAP
   commands inside a `fetch()` loop either (imapflow deadlocks); collect first, then download.
 - Replies must keep matching Apple Mail's output. When changing `reply.ts`, compare against a real reply

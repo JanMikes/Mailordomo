@@ -14,11 +14,12 @@ import { InboxWatcher, type Archived } from './inbox.ts';
 import { appendToInbox, closeConnections, formAuthor, getAttachment, getCachedThread, getMessage, getThread, getThreads, indexStats, listFolders, listMessages, MailboxError, refFor, type MessageSummary } from './mailbox.ts';
 import { mailIndex } from './mailindex.ts';
 import { messageCache } from './msgcache.ts';
-import { notifyNewDraft } from './notify.ts';
+import { notify, notifyNewDraft } from './notify.ts';
 import { isAddress, People, personOf } from './people.ts';
 import { Queue } from './queue.ts';
 import { prepareReply } from './reply.ts';
-import { buildReport, parseReport, Reports } from './reports.ts';
+import { queuedReports } from './reportoutbox.ts';
+import { buildReport, parseReport, parseReportId, Reports, type Report } from './reports.ts';
 import { ATTACHMENTS_WARN_BYTES, formatSize, STATUSES, Store, totalSize, ValidationError, type CoveredMessage, type Mail, type MailInput, type NewAttachment, type ReplyRef, type Status } from './store.ts';
 import { checkConnections } from './transport.ts';
 import { Triage } from './triage.ts';
@@ -27,7 +28,6 @@ import { answeredBy, bareAddresses, describe as describeOverlap, goneOut, overla
 import { fillScoped, Scope, scopeOverview, type ScopedMessage } from './scope.ts';
 import { Search } from './search.ts';
 import { Backup, DEFAULT_BACKUP_DIR, ICLOUD_DRIVE } from './backup.ts';
-import { notify } from './notify.ts';
 import { sessionRef, Work, WORK_STATUSES, type SessionRef, type WorkMessage, type WorkRecord, type WorkStatus } from './work.ts';
 import { QuickReplies, QuickReplyError, type QuickMessage, type QuickOriginal } from './quickreply.ts';
 
@@ -51,7 +51,7 @@ const followUps = new FollowUps(store);
 const people = new People({ store, inbox, followUps });
 const work = new Work();
 const reports = new Reports(config.dataDir);
-inbox.reportFor = (m) => reports.get(m.messageId);
+inbox.reportFor = (m) => reports.info(m.messageId);
 const search = new Search({ profileOf: (l) => scope.ofEntry(l.mailbox, l.entry) });
 /** Stored mails' profiles by Message-ID (sent ones): their copies in Sent keep the mail's profile. */
 let storedProfiles: Map<string, string> | undefined;
@@ -91,6 +91,11 @@ queue.onSent = (mail) => {
   work.onMailSent(mail);
 };
 inbox.onScan = (messages) => {
+  // Read on the phone: read here too.
+  for (const m of messages) {
+    const report = m.seen && m.messageId ? reports.find(m.messageId) : undefined;
+    if (report) reports.seen(report);
+  }
   followUps.checkInbox(messages);
   // Only when every inbox was read: one that failed may show an old picture or none.
   if (!inbox.overview().errors.some((e) => !findMailbox(e.mailbox)?.problem)) {
@@ -184,6 +189,8 @@ const openMail = (id: number) => ['draft', 'queued', 'sending', 'failed'].includ
 function workProfile(r: WorkRecord): string | undefined {
   const mail = r.mailIds.map((id) => store.get(id)).find((m) => !!m);
   if (mail) return mailProfile(mail);
+  const report = r.messageIds[0] ? reports.find(r.messageIds[0]) : undefined;
+  if (report) return report.profile;
   return r.messageIds[0] && r.mailbox ? messageProfile({ messageId: r.messageIds[0], mailbox: r.mailbox, from: r.from, subject: r.subject }) : r.profile;
 }
 
@@ -424,7 +431,7 @@ async function draftInput(raw: Record<string, unknown>): Promise<DraftInput> {
     return { input: routed, notes: [...mailboxNote(routed), ...(await personNotes(bareAddresses(input.to), { profile: route.profile }))], ...extra };
   }
   const prepared = await prepareReply(String(inReplyTo), { all: Boolean(replyAll), quote: input.quote === undefined ? undefined : Boolean(input.quote) });
-  const report = reports.get(prepared.original.messageId);
+  const report = reports.info(prepared.original.messageId);
   if (report) throw new HttpError(409, `This is a report of your own job "${report.name}": there is nobody to answer`);
   const person = bareAddresses(prepared.to)[0];
   // The reply's profile is the original's (unless given); it goes from a mailbox of that profile.
@@ -516,6 +523,14 @@ app.get('/api/events', (c) =>
 );
 
 /** Mails per status, the inbox's "needs reply"/"drafted" and follow-ups needing attention, for one profile. */
+/** Reports for the counts: new ones, read ones with something left to do, and jobs that should have reported. */
+const reportCounts = (profile?: ProfileConfig) => {
+  const all = reports.all();
+  const views = all.filter((r) => !profile || r.profile === profile.id).map((r) => reports.view(r, all));
+  const open = views.filter((r) => !r.handledAt && !r.earlier);
+  return { unread: open.filter((r) => !r.seenAt).length, todo: open.filter((r) => r.seenAt && r.openActions).length, missed: views.filter((r) => r.missed).length };
+};
+
 const profileCounts = (profile: ProfileConfig, overview = inbox.overview()) => {
   const mails = store.all().filter((m) => mailProfile(m) === profile.id);
   const items = overview.items.filter((i) => i.profile === profile.id);
@@ -525,6 +540,7 @@ const profileCounts = (profile: ProfileConfig, overview = inbox.overview()) => {
     counts: Object.fromEntries(STATUSES.map((s) => [s, mails.filter((m) => m.status === s).length])),
     inbox: { needsReply: items.filter((i) => i.state === 'needs-reply').length, drafted: items.filter((i) => i.state === 'drafted').length },
     followUps: { due: active.filter((s) => s === 'due').length, replied: active.filter((s) => s === 'replied').length, attention: active.filter((s) => s === 'due' || s === 'replied').length },
+    reports: reportCounts(profile),
   };
 };
 
@@ -568,6 +584,7 @@ app.get('/api/status', (c) => {
       running: quickReplies.running(),
     },
     followUps: states ? { due: n('due'), today: n('today'), replied: n('replied'), upcoming: n('upcoming'), afterSend: n('after-send'), attention: n('due') + n('replied') } : followUps.counts(),
+    reports: reportCounts(profile),
     profile: profile?.id,
     profiles: Object.fromEntries(config.profiles.map((p) => [p.id, profileCounts(p, fullOverview)])),
     // Configuration problems the owner should fix, e.g. mails whose profile is no longer in config.json.
@@ -1042,27 +1059,158 @@ app.post('/api/routing', async (c) => {
   return c.json({ messageId, profile: profile ?? null, sender: sender ?? null, routed: message ? messageProfile(message) : undefined });
 });
 
+// ---- reports ----
+
 /**
- * A report of one of the owner's own jobs: `{profile, name, subject, body, handoff?}` goes unread into the
+ * Takes in a report of one of the owner's own jobs: it's kept, the owner is told, and a copy goes unread into the
  * INBOX of the profile's first sending mailbox. Not a send: the recipient can't be chosen and SMTP isn't used.
- * After an error other than "could not connect" it may be there already, so it's never tried again here.
+ * The same `key` again is the same report. The copy is never tried twice: after an error it may be there already.
  */
-app.post('/api/reports', async (c) => {
-  const { profile: rawProfile, ...input } = await readJson<Record<string, unknown>>(c);
+async function takeReport(raw: Record<string, unknown>, { at, kept }: { at?: Date; kept?: () => void } = {}): Promise<{ report: Report; duplicate: boolean }> {
+  const { profile: rawProfile, ...input } = raw;
   const profile = profileParam(rawProfile) ?? (config.profiles.length === 1 ? config.profiles[0] : undefined);
   if (!profile) throw new ValidationError(`Which profile? Pass "profile" (have: ${config.profiles.map((p) => p.id).join(', ')})`);
-  const report = parseReport(input);
+  const parsed = parseReport(input);
+  const twin = reports.twin(profile.id, parsed);
+  if (twin) return { report: twin, duplicate: true };
   const mailbox = profile.sendFrom[0] ? findMailbox(profile.sendFrom[0]) : undefined;
-  if (!mailbox) throw new HttpError(409, `Profile ${profile.id} has no mailbox of its own (sendFrom is empty)`);
-  const date = new Date();
-  const { raw, messageId } = await buildReport(mailbox, report, date);
-  // Known before it's there: a poll in between must not take it for a stranger's mail. A failed one leaves an unused entry.
-  reports.add(messageId, report, mailbox.id);
-  if (router.profileOf({ messageId }, mailbox.id) !== profile.id) router.setOverride(messageId, profile.id);
-  await appendToInbox(mailbox, raw, date);
-  if (!config.dryRun) void inbox.refresh({ all: true });
-  return c.json({ messageId, profile: profile.id, mailbox: mailbox.id, dryRun: config.dryRun }, 201);
+  // Known before the copy is in the inbox: a poll in between must not take it for a stranger's mail.
+  const report = reports.create(parsed, profile.id, mailbox?.id, at);
+  kept?.();
+  notify(report.subject, { title: `${report.name}${report.status === 'failed' ? ' — failed' : report.status === 'attention' ? ' — needs you' : ''}`, hash: `r${report.id}` });
+  if (mailbox && report.mail.status === 'pending') {
+    try {
+      if (router.profileOf({ messageId: report.messageId }, mailbox.id) !== profile.id) router.setOverride(report.messageId, profile.id);
+      const date = new Date(report.createdAt);
+      await appendToInbox(mailbox, await buildReport(mailbox, report, reports.numbers(report), date), date);
+      reports.mailed(report);
+      if (!config.dryRun) void inbox.refresh({ all: true });
+    } catch (err) {
+      reports.mailed(report, (err as Error).message);
+      console.warn(`Report R${report.id}: its copy isn't in the inbox of ${mailbox.id}: ${(err as Error).message}`);
+    }
+  }
+  return { report, duplicate: false };
+}
+
+/** Reports that jobs left while Mailordomo wasn't running. One that can't be taken in still shows up, as a failed one. */
+let takingQueued = false;
+async function takeQueued() {
+  if (takingQueued) return;
+  takingQueued = true;
+  try {
+    for (const q of queuedReports(config.home)) {
+      try {
+        if (!q.payload) throw new ValidationError('it is not valid JSON');
+        await takeReport(q.payload, { at: q.at, kept: () => fs.rmSync(q.file, { force: true }) });
+      } catch (err) {
+        const name = typeof q.payload?.name === 'string' ? q.payload.name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60) : '';
+        reports.create(parseReport({ name: name || 'Unknown job', subject: 'A report could not be read', status: 'failed', body: `${(err as Error).message}\n\nWhat the job sent:\n${q.raw.slice(0, 100_000)}`, mail: false }), config.profiles[0].id, undefined, q.at);
+      }
+      fs.rmSync(q.file, { force: true });
+    }
+  } catch (err) {
+    console.error('Reports left by jobs could not be taken in:', err);
+  } finally {
+    takingQueued = false;
+  }
+}
+
+/** One the owner can see in this profile; the id may be "R12". */
+const findReport = (c: Context): Report => {
+  const report = reports.get(parseReportId(c.req.param('id')));
+  const profile = scopeOf(c);
+  if (!report || (profile && report.profile !== profile.id)) throw new HttpError(404, `Report ${c.req.param('id')} not found${report ? ` in profile ${profile!.id}` : ''}`);
+  return report;
+};
+
+const reportView = (r: Report, all?: Report[]) => ({ ...reports.view(r, all), work: work.forMessage({ messageId: r.messageId }, r.profile) });
+
+/** `{profile, name, subject, body, handoff?, status?, numbers?, actions?, key?, every?, mail?}`: see takeReport. */
+app.post('/api/reports', async (c) => {
+  const { report, duplicate } = await takeReport(await readJson<Record<string, unknown>>(c));
+  return c.json({ id: report.id, messageId: report.messageId, profile: report.profile, mailbox: report.mail.mailbox, mail: report.mail, duplicate, dryRun: config.dryRun }, duplicate ? 200 : 201);
 });
+
+const REPORTS_LISTED = 500;
+
+/** Everything open, and the newest others (`?profile=<id>`); without their text. */
+app.get('/api/reports', (c) => {
+  const profile = scopeOf(c);
+  const all = reports.all();
+  let others = 0;
+  const views = all.filter((r) => !profile || r.profile === profile.id).map((r) => reportView(r, all));
+  return c.json(views.filter((r) => (!r.handledAt && !r.earlier) || others++ < REPORTS_LISTED));
+});
+
+app.get('/api/reports/:id', (c) => {
+  const r = findReport(c);
+  return c.json({ ...reportView(r), body: r.body });
+});
+
+app.post('/api/reports/:id/seen', async (c) => {
+  const { seen = true } = await readJson<{ seen?: boolean }>(c);
+  const r = findReport(c);
+  reports.seen(r, Boolean(seen));
+  return c.json(reportView(r));
+});
+
+/** `{n, done}`: ticks the n-th action (from 1). Only a marker. */
+app.post('/api/reports/:id/action', async (c) => {
+  const { n, done = true } = await readJson<{ n?: number; done?: boolean }>(c);
+  const r = findReport(c);
+  reports.tick(r, Number(n), Boolean(done));
+  return c.json(reportView(r));
+});
+
+/** The owner stops expecting this job. */
+app.post('/api/reports/:id/stop-expecting', (c) => {
+  const r = findReport(c);
+  reports.stopExpecting(r);
+  return c.json(reportView(r));
+});
+
+// The mail copies follow behind, one batch after another, so an undo comes after the move it undoes.
+let movingReports = Promise.resolve();
+const moveCopies = (list: Report[], archive: boolean) => {
+  movingReports = movingReports.then(async () => {
+    const copies = list.filter((r) => r.mail.mailbox && (archive ? r.mail.status !== 'off' && !r.mail.archived : r.mail.archived));
+    for (const mailbox of new Set(copies.map((r) => r.mail.mailbox!))) {
+      const messageIds = copies.filter((r) => r.mail.mailbox === mailbox).map((r) => r.messageId);
+      try {
+        const moved = await inbox.moveReports([{ mailbox, messageIds }], archive ? 'archive' : 'inbox');
+        for (const id of moved.flatMap((g) => g.messageIds)) reports.archived(reports.find(id)!, archive);
+      } catch (err) {
+        console.warn(`Reports: moving their copies in ${mailbox} failed: ${(err as Error).message}`);
+        notify(`Their copies are still in the ${archive ? 'inbox' : 'archive'} of ${mailbox}: ${(err as Error).message}`, { title: 'Mailordomo — reports', hash: 'reports' });
+      }
+    }
+  });
+};
+
+/**
+ * The owner's "Done" on reports (`{ids, handled: true}`) or its undo. The job's earlier, already read runs go along;
+ * `ids` in the answer are all that changed. Their mail copies move to the archive folder (or back) behind it.
+ */
+app.post('/api/reports/handled', async (c) => {
+  const { ids, handled = true } = await readJson<{ ids?: unknown; handled?: boolean }>(c);
+  if (!Array.isArray(ids) || !ids.length) throw new ValidationError('Pass {"ids": [12, …], "handled": true|false}');
+  const list = ids.map((id) => {
+    const r = reports.get(parseReportId(id));
+    if (!r) throw new HttpError(404, `Report ${String(id)} not found`);
+    return r;
+  });
+  const changed = reports.handle(list, Boolean(handled));
+  for (const r of changed) handled ? work.finish({ messageId: r.messageId }, r.profile, 'report done') : work.unfinish({ messageId: r.messageId }, r.profile, 'report done');
+  moveCopies(changed, Boolean(handled));
+  return c.json({ ids: changed.map((r) => r.id) });
+});
+
+const checkMissed = () => {
+  for (const r of reports.newlyMissed()) {
+    notify(`It reports every ${r.every}, the last time ${new Date(r.createdAt).toLocaleString('en-GB', { timeZone: config.owner.timezone, dateStyle: 'medium', timeStyle: 'short' })}`, { title: `${r.name} — no report`, hash: `r${r.id}` });
+  }
+};
 
 // ---- mailbox (read-only IMAP) ----
 
@@ -1171,6 +1319,11 @@ app.post('/api/inbox/archive', async (c) => {
   const profile = messageProfile(message);
   const archived = await inbox.archive(message);
   work.finish(message, profile, 'archived');
+  // The copy of a report, archived from the Inbox tab: the report is done too.
+  for (const r of archived.flatMap((g) => g.messageIds).flatMap((id) => reports.find(id) ?? [])) {
+    reports.handle([r], true);
+    reports.archived(r, true);
+  }
   return c.json({ archived, dryRun: config.dryRun });
 });
 
@@ -1181,7 +1334,12 @@ app.post('/api/inbox/unarchive', async (c) => {
     archived.length > 0 &&
     archived.every((g) => typeof g?.mailbox === 'string' && Array.isArray(g.messageIds) && g.messageIds.length > 0 && g.messageIds.every((id) => typeof id === 'string' && /^<[^<>\s]+>$/.test(id)));
   if (!valid) throw new ValidationError('Pass {"archived": [{"mailbox": "<id>", "messageIds": ["<Message-ID>", …]}]} as returned by /api/inbox/archive');
-  return c.json({ restored: await inbox.unarchive(archived) });
+  const restored = await inbox.unarchive(archived);
+  for (const r of restored.flatMap((g) => g.messageIds).flatMap((id) => reports.find(id) ?? [])) {
+    reports.handle([r], false);
+    reports.archived(r, false);
+  }
+  return c.json({ restored });
 });
 
 // The ref goes in the query string: Message-IDs may contain "/".
@@ -1358,6 +1516,9 @@ app.get('/api/work', (c) => {
 /** A message by ref or Message-ID, without IMAP when the inbox view or the index knows it. */
 async function workMessage(ref: string): Promise<{ message: WorkMessage; inInbox: boolean; profile: string }> {
   const id = ref.trim();
+  const report = reports.find(id);
+  // Not `inInbox`: archiving its mail copy on the phone doesn't finish the work on it.
+  if (report) return { message: { messageId: report.messageId, subject: report.subject, mailbox: report.mail.mailbox }, inInbox: false, profile: report.profile };
   const shown = inbox.find(id);
   const located = shown ? undefined : mailIndex.find(id.startsWith('<') ? id : `<${id}>`)[0];
   const m = shown ?? (located ? { ...located.entry, mailbox: located.mailbox } : await getMessage(id));
@@ -1577,7 +1738,7 @@ const quickReplies = new QuickReplies({
   original: async (ref): Promise<QuickOriginal> => {
     const m = await getMessage(ref);
     if (!m.messageId) throw new QuickReplyError(400, `${ref} has no Message-ID, so a reply can't be threaded to it`);
-    const report = reports.get(m.messageId);
+    const report = reports.info(m.messageId);
     if (report) throw new QuickReplyError(400, `This is a report of your own job "${report.name}": there is nobody to answer`);
     return { ...quickMessage(m), messageId: m.messageId, profile: messageProfile(m), inReplyTo: m.inReplyTo, references: m.references };
   },
@@ -1636,12 +1797,15 @@ followUps.start();
 people.start();
 triage.start();
 if (config.backup.enabled) backup.start();
+void takeQueued();
+const reportTimers = [setInterval(() => void takeQueued(), 60_000), setInterval(checkMissed, 15 * 60_000)];
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   console.log(`Mailordomo listening on http://localhost:${info.port}${config.dryRun ? ' (DRY RUN — nothing is really sent)' : ''}`);
 });
 
 const shutdown = async () => {
   queue.stop();
+  reportTimers.forEach((t) => clearInterval(t));
   messageCache.stop();
   inbox.stop();
   followUps.stop();
