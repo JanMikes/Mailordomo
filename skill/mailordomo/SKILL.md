@@ -633,6 +633,13 @@ Tell the user how many drafts were created, their ids, the profile, the follow-u
 what, when), and the review link printed by the CLI. Mark the messages you answered `waiting`
 (`mailordomo work waiting "<Message-ID>" --note "draft #12 to review"`). Do not claim anything was sent.
 
+**Before you mention a draft again, check it's still a draft.** The user sends from the UI, so nothing in
+the chat tells you. Every time you are about to say a mail is ready, waiting or to be sent (a reminder, a
+status report, a list of open points), run `mailordomo list --status draft --profile <id>` (or
+`mailordomo show <id>`) in that same turn and name only what is still a draft. Your notes, a summary of the
+conversation or an earlier answer don't count as a check. If it was sent, don't bring it up as open: say it
+went out if that's useful, and carry on with what follows from it (follow-ups, notes).
+
 ## Troubleshooting
 
 - `Mailordomo is not running` → the user restarts it:
