@@ -317,10 +317,17 @@
   .fu-row a { color: var(--navy); font: 500 12px var(--mono); text-decoration: none; }
   .fu-row a:hover { text-decoration: underline; }
   .fu-row button { font-size: 12px; padding: 2px 8px; }
-  form.fu-add { display: grid; grid-template-columns: auto 1fr 150px auto; gap: 8px; align-items: center; margin-top: 6px; }
+  /* A mail's follow-up: when, F-number and Remove go under the text together where there's no room beside it. */
+  .fu-body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+  .fu-row .fu-body .what { flex: 1 1 200px; }
+  .fu-body .fu-meta { display: flex; align-items: baseline; gap: 8px; }
+  form.fu-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+  form.fu-add [name=what] { flex: 1 1 220px; }
+  form.fu-add [name=due] { flex: 0 1 150px; }
+  form.fu-add .btns { display: flex; gap: 6px; margin-left: auto; }
   form.fu-add input, form.fu-add select { font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--ink); min-width: 0; }
   form.fu-add input:focus, form.fu-add select:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--sel); }
-  form.fu-add .hint { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; }
+  form.fu-add .hint { flex-basis: 100%; color: var(--ink-3); font-size: 12px; }
   form.edit select { font: inherit; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
   .snooze { display: inline-flex; gap: 2px; align-items: center; color: var(--ink-3); font-size: 12px; }
   .snooze button { padding: 6px 8px; font-size: 12px; }
@@ -475,7 +482,6 @@
   button.stop:hover { background: #A52C26; border-color: #A52C26; }
 
   @media (max-width: 860px) {
-    form.fu-add { grid-template-columns: 1fr 1fr; }
     main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 45vh) 1fr; }
     aside { border-right: 0; border-bottom: 1px solid var(--line); }
     .identity, .clock-text span, #checkBtn, .brand .name { display: none; }
@@ -2618,7 +2624,7 @@ function mailFollowUpsHtml(m) {
     const [cls, label] = dueShort(f);
     const when = resolves ? 'done when this is sent' : f.state === 'after-send' ? (relativeDue(f) ?? `due ${fuDate(f.dueAt)}`) : label;
     const remove = f.status === 'draft' && !resolves ? `<button class="quiet danger" data-fu-remove="${f.id}">Remove</button>` : '';
-    return `<div class="fu-row">${fuIcon(f)}<span class="what"><b>${resolves ? 'Resolves' : esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><span class="when ${resolves ? '' : cls}">${esc(when)}</span><a href="#f${f.id}" data-fu-open="${f.id}">F${f.id}</a>${remove}</div>`;
+    return `<div class="fu-row">${fuIcon(f)}<span class="fu-body"><span class="what"><b>${resolves ? 'Resolves' : esc(KIND_LABEL[f.kind])}:</b> ${esc(f.what)}</span><span class="fu-meta"><span class="when ${resolves ? '' : cls}">${esc(when)}</span><a href="#f${f.id}" data-fu-open="${f.id}">F${f.id}</a>${remove}</span></span></div>`;
   }).join('');
   if (!list.length) return `<div class="fu-block" style="padding:6px 14px"><div class="label" style="margin:0">No follow-ups<button class="quiet" data-fu-add>+ Add follow-up</button></div></div>`;
   return `<div class="fu-block"><div class="label">Follow-ups${m.status === 'sent' ? '' : ' · start when sent'}${canAdd ? '<button class="quiet" data-fu-add>+ Add</button>' : ''}</div>${rows}</div>`;
@@ -2636,7 +2642,7 @@ function renderFuAddForm(focus) {
     <select name="kind" aria-label="Type"><option value="expect">Waiting for</option><option value="promise">You promised</option></select>
     <input name="what" placeholder="what, e.g. their decision on the offer" required>
     <input name="due" placeholder="5wd, fri, 12. 10." required>
-    <span style="display:flex;gap:6px"><button class="quiet" type="button" id="fuAddCancel">Cancel</button><button class="primary" type="submit">Add</button></span>
+    <span class="btns"><button class="quiet" type="button" id="fuAddCancel">Cancel</button><button class="primary" type="submit">Add</button></span>
     <span class="hint">${m.status === 'sent' ? '3d / 5wd count from now.' : 'Starts when the mail is sent; 3d / 5wd count from then.'} Days without a time mean 9:00.</span>
   </form></div>`;
   if (focus) slot.querySelector('[name=what]').focus();
