@@ -108,7 +108,7 @@ const shortName = (from?: string) => cleanText((from ?? '?').replace(/<[^>]*>/, 
 const LOCAL_PARTS = new Intl.DateTimeFormat('en-GB', { timeZone: config.owner.timezone, hour: 'numeric', weekday: 'short', hourCycle: 'h23' });
 
 /** A profile with `triage: false` keeps its mail away from the model. */
-const triaged = (item: Pick<InboxItem, 'profile'>) => findProfile(item.profile)?.triage !== false;
+const triaged = (item: Pick<InboxItem, 'profile' | 'report'>) => !item.report && findProfile(item.profile)?.triage !== false;
 
 /** Reminders only within TRIAGE_HOURS (owner.timezone), and on weekends only with TRIAGE_WEEKENDS. */
 export function inWorkingHours(at = new Date()): boolean {
@@ -354,7 +354,7 @@ export class Triage {
   }
 
   /** What the Inbox shows; `undefined` for messages triage doesn't look at. */
-  view(item: Pick<InboxItem, 'messageId' | 'state' | 'from' | 'date' | 'profile'>): TriageView | undefined {
+  view(item: Pick<InboxItem, 'messageId' | 'state' | 'from' | 'date' | 'profile' | 'report'>): TriageView | undefined {
     if (!config.triage.enabled || !triaged(item)) return undefined;
     // A bounce is no reply mail, but a burst of them can mean the owner's mail isn't delivered.
     if (item.state === 'automated' && isBounce(item.from)) {

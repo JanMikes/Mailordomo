@@ -11,13 +11,14 @@ import { buildMessage, newMessageId, renderPreview, renderText, signatureImageOr
 import { changes, emitChange } from './events.ts';
 import { FollowUps, parseFollowUpId, stateOf, type FollowUp, type FollowUpInput } from './followups.ts';
 import { InboxWatcher, type Archived } from './inbox.ts';
-import { closeConnections, formAuthor, getAttachment, getCachedThread, getMessage, getThread, getThreads, indexStats, listFolders, listMessages, MailboxError, refFor, type MessageSummary } from './mailbox.ts';
+import { appendToInbox, closeConnections, formAuthor, getAttachment, getCachedThread, getMessage, getThread, getThreads, indexStats, listFolders, listMessages, MailboxError, refFor, type MessageSummary } from './mailbox.ts';
 import { mailIndex } from './mailindex.ts';
 import { messageCache } from './msgcache.ts';
 import { notifyNewDraft } from './notify.ts';
 import { isAddress, People, personOf } from './people.ts';
 import { Queue } from './queue.ts';
 import { prepareReply } from './reply.ts';
+import { buildReport, parseReport, Reports } from './reports.ts';
 import { ATTACHMENTS_WARN_BYTES, formatSize, STATUSES, Store, totalSize, ValidationError, type CoveredMessage, type Mail, type MailInput, type NewAttachment, type ReplyRef, type Status } from './store.ts';
 import { checkConnections } from './transport.ts';
 import { Triage } from './triage.ts';
@@ -49,6 +50,8 @@ const inbox = new InboxWatcher(store);
 const followUps = new FollowUps(store);
 const people = new People({ store, inbox, followUps });
 const work = new Work();
+const reports = new Reports(config.dataDir);
+inbox.reportFor = (m) => reports.get(m.messageId);
 const search = new Search({ profileOf: (l) => scope.ofEntry(l.mailbox, l.entry) });
 /** Stored mails' profiles by Message-ID (sent ones): their copies in Sent keep the mail's profile. */
 let storedProfiles: Map<string, string> | undefined;
@@ -421,6 +424,8 @@ async function draftInput(raw: Record<string, unknown>): Promise<DraftInput> {
     return { input: routed, notes: [...mailboxNote(routed), ...(await personNotes(bareAddresses(input.to), { profile: route.profile }))], ...extra };
   }
   const prepared = await prepareReply(String(inReplyTo), { all: Boolean(replyAll), quote: input.quote === undefined ? undefined : Boolean(input.quote) });
+  const report = reports.get(prepared.original.messageId);
+  if (report) throw new HttpError(409, `This is a report of your own job "${report.name}": there is nobody to answer`);
   const person = bareAddresses(prepared.to)[0];
   // The reply's profile is the original's (unless given); it goes from a mailbox of that profile.
   const originalProfile = messageProfile({ ...prepared.original, mailbox: prepared.foundIn });
@@ -1037,6 +1042,28 @@ app.post('/api/routing', async (c) => {
   return c.json({ messageId, profile: profile ?? null, sender: sender ?? null, routed: message ? messageProfile(message) : undefined });
 });
 
+/**
+ * A report of one of the owner's own jobs: `{profile, name, subject, body, handoff?}` goes unread into the
+ * INBOX of the profile's first sending mailbox. Not a send: the recipient can't be chosen and SMTP isn't used.
+ * After an error other than "could not connect" it may be there already, so it's never tried again here.
+ */
+app.post('/api/reports', async (c) => {
+  const { profile: rawProfile, ...input } = await readJson<Record<string, unknown>>(c);
+  const profile = profileParam(rawProfile) ?? (config.profiles.length === 1 ? config.profiles[0] : undefined);
+  if (!profile) throw new ValidationError(`Which profile? Pass "profile" (have: ${config.profiles.map((p) => p.id).join(', ')})`);
+  const report = parseReport(input);
+  const mailbox = profile.sendFrom[0] ? findMailbox(profile.sendFrom[0]) : undefined;
+  if (!mailbox) throw new HttpError(409, `Profile ${profile.id} has no mailbox of its own (sendFrom is empty)`);
+  const date = new Date();
+  const { raw, messageId } = await buildReport(mailbox, report, date);
+  // Known before it's there: a poll in between must not take it for a stranger's mail. A failed one leaves an unused entry.
+  reports.add(messageId, report, mailbox.id);
+  if (router.profileOf({ messageId }, mailbox.id) !== profile.id) router.setOverride(messageId, profile.id);
+  await appendToInbox(mailbox, raw, date);
+  if (!config.dryRun) void inbox.refresh({ all: true });
+  return c.json({ messageId, profile: profile.id, mailbox: mailbox.id, dryRun: config.dryRun }, 201);
+});
+
 // ---- mailbox (read-only IMAP) ----
 
 /** Adds our mails that reply to each message, so Claude sees what is already handled, and the message's profile. */
@@ -1550,6 +1577,8 @@ const quickReplies = new QuickReplies({
   original: async (ref): Promise<QuickOriginal> => {
     const m = await getMessage(ref);
     if (!m.messageId) throw new QuickReplyError(400, `${ref} has no Message-ID, so a reply can't be threaded to it`);
+    const report = reports.get(m.messageId);
+    if (report) throw new QuickReplyError(400, `This is a report of your own job "${report.name}": there is nobody to answer`);
     return { ...quickMessage(m), messageId: m.messageId, profile: messageProfile(m), inReplyTo: m.inReplyTo, references: m.references };
   },
   thread: async (original) => (await getThread(original.messageId, 30)).filter((m) => messageProfile(m) === original.profile).map(quickMessage),

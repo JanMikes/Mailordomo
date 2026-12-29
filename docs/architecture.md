@@ -701,6 +701,7 @@ endpoints of mails, inbox, threads, person, follow-ups, message and status take 
 | GET    | `/api/attachment?ref=&index=[&inline=1]` | one attachment's bytes; `inline=1` displays raster images (sandbox CSP, nosniff) |
 | GET    | `/api/inbox/overview`          | last poll of all mailboxes, classified: items with `mailbox`, `state`, `reason`, `snippet`, `replies`; `errors` per mailbox |
 | POST   | `/api/inbox/refresh`           | poll INBOX now                                                            |
+| POST   | `/api/reports`                 | `{profile, name, subject, body, handoff?}`: a report of one of the owner's own jobs, stored unread in the INBOX of the profile's first sending mailbox (IMAP APPEND, no SMTP, no recipient field) |
 | POST   | `/api/inbox/done`              | `{ref, done}`: "No reply needed" or undo (local only)                     |
 | POST   | `/api/inbox/archive`           | `{ref}`: "Mark as done", moves the conversation's inbox messages to the archive; `{archived, dryRun}` |
 | POST   | `/api/inbox/unarchive`         | `{archived}` from the above: moves them back to INBOX                      |

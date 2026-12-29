@@ -105,6 +105,10 @@ profile's repos. Without one, reads show every profile (each line says which) an
                                        automated, not marked done. Includes drafted ones
                                        ([#12 draft]). --all: every inbox message with its
                                        state. --refresh: poll now
+  mailordomo report --profile <id> --name <job> --subject <text> --body - [--handoff </skill>]
+                                       put a report of one of your own scheduled jobs into your own
+                                       inbox, unread. Nothing is sent and the recipient can't be
+                                       chosen. --handoff: first line of its "Copy for Claude"
   mailordomo done <ref|Message-ID>... [--undo]
                                        mark as "no reply needed" (local; mailbox untouched)
   mailordomo inbox [--mailbox <id>] [--folder <name>] [--limit <n>] [--unread]
@@ -331,6 +335,8 @@ const { values: opts, positionals } = parseArgs({
     body: { type: 'string' },
     'body-file': { type: 'string' },
     tag: { type: 'string' },
+    name: { type: 'string' },
+    handoff: { type: 'string' },
     context: { type: 'string' },
     'context-file': { type: 'string' },
     file: { type: 'string' },
@@ -1102,6 +1108,19 @@ async function main() {
           console.log(`History (last ${c.history.days} days + every Sent message): ${!c.history.warm ? 'background download off (HISTORY_WARM=0)' : left.length ? `still to download: ${left.map(([id, n]) => `${id} ${n}`).join(', ')}` : 'all cached'}`);
         }
       });
+    }
+
+    case 'report': {
+      const { profile } = await currentProfile();
+      const allowed = ['profile', 'name', 'subject', 'body', 'body-file', 'handoff', 'json'];
+      const extra = Object.keys(opts).filter((o) => !allowed.includes(o));
+      if (extra.length) throw new CliError(`--${extra[0]} doesn't work with "mailordomo report" (a report goes to your own inbox, nowhere else)`);
+      if (args.length || !opts.name || !opts.subject || (opts.body === undefined && opts['body-file'] === undefined)) {
+        throw new CliError('Usage: mailordomo report --profile <id> --name <job> --subject <text> --body - [--handoff </skill>]');
+      }
+      const { subject, body } = fieldsFromFlags();
+      const r = await api<{ messageId: string; mailbox: string; dryRun: boolean }>('POST', '/api/reports', { profile, name: opts.name, subject, body, ...(opts.handoff ? { handoff: opts.handoff } : {}) });
+      return out(r, () => console.log(`Report "${opts.subject}" is in the inbox of ${r.mailbox}${r.dryRun ? ' (dry run: not really)' : ''}: ${r.messageId}`));
     }
 
     case 'done': {

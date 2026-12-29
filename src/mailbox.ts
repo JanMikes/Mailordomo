@@ -1679,6 +1679,17 @@ export function appendToSent(mailbox: MailboxConfig, raw: Buffer, date: Date): P
 }
 
 /**
+ * Puts one of the owner's own reports (reports.ts) into the mailbox's INBOX, unread. Like the Sent copy, not
+ * safe to repeat after a failure other than a ConnectError.
+ */
+export function appendToInbox(mailbox: MailboxConfig, raw: Buffer, date: Date): Promise<void> {
+  if (config.dryRun) return Promise.resolve();
+  return withImap(mailbox, async (client) => {
+    await client.append('INBOX', raw, [], date);
+  });
+}
+
+/**
  * For a mailbox whose server files sent mail itself (Gmail, `appendSent` off): the Sent folder if the
  * message is there, else undefined. Read-only.
  */

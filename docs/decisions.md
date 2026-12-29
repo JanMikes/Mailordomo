@@ -819,3 +819,18 @@ What's typed into "What should the reply say?", "Tell Claude…" and a follow-up
 item per note, so two windows don't overwrite each other, dropped once a quick reply used it or 60 days after the
 last edit. Unlike conversations (see above) these are the owner's own words, not a second copy of mail. A note
 edited while Claude is already writing stays, because that run didn't see the edit.
+
+## 2026-12-29 — Reports in the own inbox
+
+A scheduled job of the owner's wants to say "here is what I found". A mail to oneself would need an approval each
+time, and arrives as "from you", outside "Needs reply". `mailordomo report` stores the text in the profile's own INBOX
+instead (IMAP APPEND, unread).
+
+- **It's not a send, so the approval rule stays whole.** No SMTP, no recipient field, one fixed mailbox. An unknown
+  field (`to`, `cc`) is refused, not ignored.
+- **The sender is `report-<job>@reports.invalid`.** A domain that can't exist: an answer reaches nobody. Not the
+  owner's address, which would make it "from you".
+- **What is a report is remembered by Message-ID** (`<data>/reports.json`), not read from the sender: a stranger can
+  use the same From, and "Copy for Claude" starts a report's prompt with the job's own handoff (a slash command).
+- **No triage and no quick reply.** There is nobody to answer, and a report may quote text aimed at an AI.
+- **Never repeated after an unclear failure**, like the Sent copy: the job says so instead.

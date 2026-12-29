@@ -52,10 +52,11 @@ src/oauthlogin.ts `mailordomo auth google <mailbox>`: browser sign-in, IMAP chec
 src/store.ts      Mail type, one JSON file per mail in <data>/mails/, audit.jsonl, validation
 src/compose.ts    plain text → HTML + signature, MIME building (nodemailer MailComposer)
 src/transport.ts  SMTP send + error classification, IMAP client, connection check
-src/mailbox.ts    IMAP: connections (reused, retried), inbox list, read, thread lookup, attachments, index sync; writes only the Sent copy, \Answered and the archive move
+src/mailbox.ts    IMAP: connections (reused, retried), inbox list, read, thread lookup, attachments, index sync; writes only the Sent copy, \Answered, the archive move and the owner's own reports (INBOX)
 src/envelope.ts   fetching messages by UID; the envelope from the headers for those a server (iCloud) leaves out
 src/mailindex.ts  local header index of every mailbox (<data>/cache/index/): threads without IMAP searches
 src/msgcache.ts   message body parts by Message-ID (<data>/cache/messages/): read once, reused
+src/reports.ts    a scheduled job's report put into the owner's own INBOX (`mailordomo report`): never sent, remembered by Message-ID
 src/reply.ts      replies: recipients/subject/threading from the original, Apple Mail quote
 src/inbox.ts      "Needs reply" view: polls every mailbox's INBOX, merges, classifies, "no reply needed"
 src/triage.ts     inbox priority: classifies "needs reply" mail in the background, rules, overrides, reminders

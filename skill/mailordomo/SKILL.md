@@ -356,6 +356,9 @@ original gets Mail's "answered" arrow.
 mailordomo inbox --needs-reply             # START HERE: what still needs an answer (same list as the
                                            # UI's Inbox tab), with a snippet each. --all: every inbox
                                            # message with its state and why; --refresh: check right now
+mailordomo report --name "<job>" --subject "…" --body-file <path> [--handoff "/skill"]
+                                           # a scheduled job's report into the user's OWN inbox (nothing is
+                                           # sent). Only from a job the user set up for it, not from a chat
 mailordomo done inbox:9 [--undo]        # "no reply needed" (local, mailbox untouched); only when
                                            # the user says so, or for obvious auto-replies they asked you to clear
 mailordomo inbox                           # live list, newest 20 in INBOX: ref, date, ●unread ↩answered 📎, from, subject
