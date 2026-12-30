@@ -142,6 +142,7 @@
   .row1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .who { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
   .when { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+  .row1 .num { flex: none; color: var(--ink-3); }
   .subj { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .snippet { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Tags have a line of their own under the snippet, only when there are any; they wrap, never widen the list. */
@@ -1101,7 +1102,7 @@ function renderList() {
   if (rebuild) {
     el._html = undefined;
     el.innerHTML = list.map((m) => `<div class="item" data-id="${m.id}"><div class="lead"></div><div style="min-width:0">
-      <div class="row1"><span class="who"></span><span class="prof-slot"></span><span class="when"></span></div><div class="subj"></div><div class="snippet"></div><div class="tags"></div></div></div>`).join('');
+      <div class="row1"><span class="who"></span><span class="prof-slot"></span><span class="mono num">#${m.id}</span><span class="when"></span></div><div class="subj"></div><div class="snippet"></div><div class="tags"></div></div></div>`).join('');
   }
   list.forEach((m, i) => {
     const item = el.children[i];
